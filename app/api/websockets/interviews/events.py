@@ -4,7 +4,6 @@ import logging
 from collections.abc import Callable
 from typing import Any
 
-from fastapi import WebSocket
 from pydantic import UUID4
 
 from ainterviewer.compat import upgrade_event
@@ -26,7 +25,14 @@ from ainterviewer.types import InterviewStatus, MessageRole
 
 from ....db.crud import InterviewDataBase
 from ....services.embeddings.queue import QueueEmbedder
-from ..schemas import OutgoingData, OutgoingMessage
+from ..handler import WebsocketMessageHandler
+from ..schemas import (
+    ControlFrame,
+    MessageFrame,
+    ProgressFrame,
+    SecurityFrame,
+    ServerFrame,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,8 +40,8 @@ logger = logging.getLogger(__name__)
 class EventSink:
     """Takes a worker's events, in its runtime version's shape, and records
     and relays them as this backend always has: into the message, task and
-    interview tables, onto the chunk queue, and to the respondent in the
-    client wire format.
+    interview tables, onto the chunk queue, and to the respondent as client
+    frames.
 
     Each event is upgraded to this backend's schema first, so whatever the
     runtime version, everything stored and sent is in this backend's shapes.
@@ -44,7 +50,7 @@ class EventSink:
     def __init__(
         self,
         *,
-        websocket: WebSocket,
+        respondent: WebsocketMessageHandler,
         db: InterviewDataBase,
         project_id: UUID4,
         interview_id: UUID4,
@@ -52,7 +58,7 @@ class EventSink:
         time_spent: Callable[[], int],
         embedder: QueueEmbedder | None,
     ):
-        self.websocket = websocket
+        self.respondent = respondent
         self.db = db
         self.project_id = project_id
         self.interview_id = interview_id
@@ -98,29 +104,7 @@ class EventSink:
                     security_intervention=event.security_intervention,
                     suggested_probe=event.suggested_probe,
                 )
-                # A question skipped by a condition is recorded, never shown.
-                if not event.skipped_by_condition:
-                    await self._send(
-                        OutgoingMessage(
-                            content=event.content,
-                            role=MessageRole.ASSISTANT,
-                            message_id=event.message_id,
-                            image=event.image,
-                            survey_item=event.survey_item,
-                            security_intervention=event.security_intervention,
-                            can_answer=event.can_answer,
-                            can_skip=event.can_skip,
-                            user_image=event.user_image,
-                            progress=event.progress,
-                            is_probe=event.is_probe,
-                            # A timed message stands at a question without
-                            # asking it.
-                            question_id=None
-                            if event.timed_message_id
-                            else event.question_id,
-                            as_modal=event.as_modal,
-                        )
-                    )
+                await self._show(event)
 
             case UserMessageRecorded():
                 self._insert_message(
@@ -154,7 +138,7 @@ class EventSink:
                 )
 
             case Progress():
-                await self._send(OutgoingData(progress=event.progress))
+                await self._send(ProgressFrame(progress=event.progress))
 
             case InterviewEnded():
                 self.ended = True
@@ -173,7 +157,7 @@ class EventSink:
                     role=MessageRole.ASSISTANT,
                     can_answer=False,
                 )
-                await self._send(OutgoingData(content=CustomToken.end_of_interview))
+                await self._send(ControlFrame(action="end"))
 
             case Error():
                 # The session is over. Whether the respondent waits for
@@ -195,6 +179,43 @@ class EventSink:
         )
         self.last_message_id = max(self.last_message_id, message_id)
 
-    async def _send(self, data: OutgoingData | OutgoingMessage) -> None:
+    async def _show(self, event: MessageEmitted) -> None:
+        """An interviewer's message, as the respondent sees it."""
+        # Recorded, never shown.
+        if event.skipped_by_condition:
+            return
+
+        if (intervention := event.security_intervention) is not None:
+            await self._send(
+                SecurityFrame(
+                    message_id=event.message_id,
+                    content=event.content,
+                    action=intervention.action,
+                    respondent_override=intervention.respondent_override,
+                )
+            )
+            return
+
+        if event.progress is not None:
+            await self._send(ProgressFrame(progress=event.progress))
+
+        await self._send(
+            MessageFrame(
+                message_id=event.message_id,
+                content=event.content,
+                image=event.image,
+                survey_item=event.survey_item,
+                can_answer=event.can_answer,
+                can_skip=event.can_skip,
+                user_image=event.user_image,
+                is_probe=event.is_probe,
+                # A timed message stands at a question without asking it.
+                question_id=None if event.timed_message_id else event.question_id,
+                timed=event.timed_message_id is not None,
+                as_modal=event.as_modal,
+            )
+        )
+
+    async def _send(self, frame: ServerFrame) -> None:
         if self.forwarding:
-            await self.websocket.send_json(data.model_dump())
+            await self.respondent.send(frame)

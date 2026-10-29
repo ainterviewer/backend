@@ -11,9 +11,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from ainterviewer.lpm.types import CustomToken
-from ainterviewer.types import MessageRole, TestType
-from app.api.websockets.schemas import OutgoingMessage
+from ainterviewer.types import TestType
+from app.api.websockets.schemas import MessageFrame
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import ContentRevisionError
 from app.db.tables import Base, TestSetupTable
@@ -25,17 +24,16 @@ FIRST, SECOND, UNANSWERED = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
 
 
 def _message(question_id: uuid.UUID | None, *, is_probe: bool = False) -> dict:
-    return OutgoingMessage(
+    return MessageFrame(
         content="?",
-        role=MessageRole.ASSISTANT,
         message_id=1,
         question_id=question_id,
         is_probe=is_probe,
-    ).model_dump()
+    ).model_dump(mode="json")
 
 
-async def _replies(monkeypatch, messages: list[dict], answers: dict) -> list[str]:
-    sent: list[str] = []
+async def _replies(monkeypatch, messages: list[dict], answers: dict) -> list[dict]:
+    sent: list[dict] = []
 
     class _Token:
         def encode(self) -> str:
@@ -48,8 +46,8 @@ async def _replies(monkeypatch, messages: list[dict], answers: dict) -> list[str
         for message in messages:
             yield message, None
 
-    async def send(_websocket, text, _delay=None):
-        sent.append(text)
+    async def send(_websocket, frame, _delay=None):
+        sent.append(frame)
 
     monkeypatch.setattr(core, "fetch_token", fetch_token)
     monkeypatch.setattr(core, "_connect_and_yield_messages", connect)
@@ -67,7 +65,10 @@ async def test_each_question_gets_its_own_answer_in_any_order(monkeypatch):
         [_message(SECOND), _message(FIRST)],
         {FIRST: "first", SECOND: "second"},
     )
-    assert sent == ["second", "first"]
+    assert sent == [
+        {"type": "answer", "content": "second"},
+        {"type": "answer", "content": "first"},
+    ]
 
 
 async def test_probes_and_questions_without_an_answer_are_skipped(monkeypatch):
@@ -76,7 +77,11 @@ async def test_probes_and_questions_without_an_answer_are_skipped(monkeypatch):
         [_message(FIRST), _message(FIRST, is_probe=True), _message(UNANSWERED)],
         {FIRST: "first"},
     )
-    assert sent == ["first", CustomToken.skip_question, CustomToken.skip_question]
+    assert sent == [
+        {"type": "answer", "content": "first"},
+        {"type": "skip"},
+        {"type": "skip"},
+    ]
 
 
 def test_blank_answers_are_left_out():

@@ -18,6 +18,7 @@ from ainterviewer.interview_guides.types import (
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
 from app.api.websockets.interviews.replay import resume_message
+from app.api.websockets.schemas import SecurityFrame
 from app.db.repositories.interview import InterviewRepository
 from app.db.tables import Base, InterviewTable
 from app.types import InterviewType
@@ -120,8 +121,13 @@ def test_an_intervention_the_respondent_may_override_is_resent(interviews):
         interviews,
         (MessageRole.ASSISTANT, "Careful", {"security_intervention": intervention}),
     )
-    assert message is not None
-    assert message.security_intervention == intervention
+    # It opens its modal again.
+    assert message == SecurityFrame(
+        message_id=message.message_id,
+        content="Careful",
+        action=intervention.action,
+        respondent_override=True,
+    )
 
 
 def test_nothing_for_an_intervention_that_does_not_wait(interviews):

@@ -99,8 +99,8 @@ class Interview:
     def reload(self):
         return SimpleNamespace(messages=list(self.messages))
 
-    async def send(self, frame: dict) -> None:
-        self.sent.append(frame)
+    async def send(self, frame) -> None:
+        self.sent.append(frame.model_dump(mode="json"))
 
     def go(self) -> bool:
         return asyncio.run(
@@ -174,9 +174,7 @@ def test_a_model_that_is_not_coming_is_reported_at_once(clock):
     interview = Interview([DOWN])
 
     assert interview.go() is False
-    assert interview.sent == [
-        {"type": "data", "content": None, "progress": None, "error": "InferenceError"}
-    ]
+    assert interview.sent == [{"type": "error"}]
     assert clock.pauses == []
 
 
@@ -187,8 +185,7 @@ def test_waiting_stops_at_its_budget(clock):
     assert interview.go() is False
     # Waited at 0, 100 and 200; at 300 another 100 would pass the budget.
     assert clock.pauses == [100, 100, 100]
-    assert interview.sent[-1]["error"] == "InferenceError"
-    assert [frame["type"] for frame in interview.sent] == ["waiting"] * 3 + ["data"]
+    assert [frame["type"] for frame in interview.sent] == ["waiting"] * 3 + ["error"]
 
 
 def test_an_unexplained_failure_gets_a_short_budget(clock):
@@ -196,7 +193,7 @@ def test_an_unexplained_failure_gets_a_short_budget(clock):
 
     assert interview.go() is False
     assert sum(clock.pauses) <= UNEXPLAINED_WAIT
-    assert interview.sent[-1]["error"] == "InferenceError"
+    assert interview.sent[-1] == {"type": "error"}
 
 
 def test_a_turn_that_gets_further_starts_a_new_budget(clock):

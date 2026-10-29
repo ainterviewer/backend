@@ -7,7 +7,7 @@ import uuid
 from collections.abc import Sequence
 from io import BytesIO
 from pathlib import Path, PureWindowsPath
-from typing import Any
+from typing import Any, TypeAliasType
 
 import fastapi.openapi.constants
 import qrcode
@@ -86,15 +86,19 @@ def generate_random_filename() -> str:
 
 def extend_openapi_schema(
     openapi: dict[str, Any],
-    models: Sequence[type[BaseModel] | type[enum.Enum] | type[TypedDict]],  # ty: ignore[invalid-type-form]
+    models: Sequence[
+        type[BaseModel] | type[enum.Enum] | type[TypedDict] | TypeAliasType  # ty: ignore[invalid-type-form]
+    ],
 ) -> dict[str, Any]:
-    """Adds extra pydantic models, enums, or TypedDicts to the `openapi[\"components\"][\"schema\"]`"""
+    """Adds extra pydantic models, enums, TypedDicts, or named unions (`type X =
+    A | B`) to the `openapi[\"components\"][\"schema\"]`"""
     openapi = copy.deepcopy(openapi)
 
     for extra_model in models:
-        # One path for all three: pydantic writes an enum's description and a
-        # TypedDict's fields the way FastAPI does for the same types on a route.
-        extra_model_schema = TypeAdapter(extra_model).json_schema(
+        # One path for all of them: pydantic writes an enum's description and a
+        # TypedDict's fields the way FastAPI does for the same types on a route,
+        # and a named union as a `oneOf` with its discriminator.
+        extra_model_schema = TypeAdapter(extra_model).json_schema(  # ty: ignore[invalid-argument-type]
             ref_template=fastapi.openapi.constants.REF_TEMPLATE
         )
         extra_model_schema.setdefault("title", extra_model.__name__)

@@ -1,7 +1,7 @@
 """Guide images, served by name.
 
 A question's image goes to the respondent as its name only
-(`OutgoingMessage.image.name`); the browser loads the file from here. The
+(`MessageFrame.image.name`); the browser loads the file from here. The
 interview loop never reads it, and no message row stores it.
 
 - Respondents load it through `GET /interview/images/{name}`, with the

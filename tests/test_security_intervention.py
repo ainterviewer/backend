@@ -17,9 +17,10 @@ from ainterviewer.interview_guides.types import (
 from ainterviewer.types import MessageRole, MessageType
 from app.api.websockets.interviews.replay import replay_history
 from app.api.websockets.schemas import (
-    OutgoingData,
-    OutgoingHistoryMessage,
-    OutgoingMessage,
+    HistoryFrame,
+    MessageFrame,
+    SecurityFrame,
+    ServerFrame,
 )
 from app.db.repositories.interview import InterviewRepository
 from app.db.tables import Base, InterviewTable
@@ -67,14 +68,12 @@ def insert(
     )
 
 
-def message_ids(
-    replayed: list[OutgoingHistoryMessage | OutgoingData | OutgoingMessage],
-) -> list[int]:
-    """The ids of the replayed messages, none of which may be a bare data frame."""
+def message_ids(replayed: list[ServerFrame]) -> list[int]:
+    """The ids of the replayed messages, every frame of which must be one."""
     ids = []
-    for message in replayed:
-        assert not isinstance(message, OutgoingData)
-        ids.append(message.message_id)
+    for frame in replayed:
+        assert isinstance(frame, HistoryFrame | MessageFrame | SecurityFrame)
+        ids.append(frame.message_id)
     return ids
 
 
@@ -108,10 +107,9 @@ def test_marker_is_replayed_in_history(interviews):
     replayed, _ = replay_history(interviews.get_messages(INTERVIEW, PROJECT))
 
     intervention, question = replayed
-    assert isinstance(intervention, OutgoingHistoryMessage)
+    assert isinstance(intervention, HistoryFrame)
     assert intervention.security_intervention == INTERVENTION
-    assert isinstance(question, OutgoingMessage)
-    assert question.security_intervention is None
+    assert isinstance(question, MessageFrame)
 
 
 def test_marker_is_replayed_on_last_message(interviews):
@@ -121,8 +119,13 @@ def test_marker_is_replayed_on_last_message(interviews):
 
     replayed, _ = replay_history(interviews.get_messages(INTERVIEW, PROJECT))
 
-    assert isinstance(replayed[-1], OutgoingMessage)
-    assert replayed[-1].security_intervention == INTERVENTION
+    # Live again, so its modal opens again.
+    assert replayed[-1] == SecurityFrame(
+        message_id=1,
+        content="Message 1",
+        action=INTERVENTION.action,
+        respondent_override=INTERVENTION.respondent_override,
+    )
 
 
 def test_override_answer_is_stored(interviews):

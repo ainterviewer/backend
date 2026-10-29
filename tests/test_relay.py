@@ -7,6 +7,7 @@ no language model.
 """
 
 import asyncio
+import json
 import socket
 import threading
 import time
@@ -22,6 +23,7 @@ from sqlalchemy.pool import StaticPool
 
 from ainterviewer import __version__ as lib_version
 from ainterviewer.events import (
+    InputEvent,
     InputKind,
     InputRequested,
     InterviewEnded,
@@ -41,7 +43,7 @@ from ainterviewer.types import (
 )
 from ainterviewer.worker.server import RUNTIME_VERSION
 from ainterviewer.worker.server import app as worker_app
-from app.api.websockets.handler import WebsocketMessageHandler
+from app.api.websockets.handler import UnexpectedFrame, WebsocketMessageHandler
 from app.api.websockets.interviews import ai
 from app.api.websockets.interviews.ai import UNEXPLAINED_RETRY_AFTER
 from app.api.websockets.interviews.events import EventSink
@@ -204,12 +206,15 @@ def client(engine, interview):
     app.dependency_overrides.clear()
 
 
-def next_message(ws) -> dict:
+def next_frame(ws) -> dict:
     """The next frame that is not a progress update."""
     while True:
         frame = ws.receive_json()
-        if not (frame["type"] == "data" and frame.get("progress") is not None):
+        if frame["type"] != "progress":
             return frame
+
+
+END = {"type": "control", "action": "end"}
 
 
 def stored(database, interview_id) -> tuple[InterviewTable, list[MessageTable]]:
@@ -227,21 +232,16 @@ def test_runs_an_interview_on_its_worker(worker_url, client, database, interview
     _, interview_id = interview
 
     with client.websocket_connect("/ws/ai") as ws:
-        first = next_message(ws)
+        first = next_frame(ws)
         assert (first["type"], first["content"]) == ("message", "Free?")
-        ws.send_json({"type": "message", "content": "Fine"})
+        ws.send_json({"type": "answer", "content": "Fine"})
 
-        second = next_message(ws)
+        second = next_frame(ws)
         assert second["content"] == "Agree?"
         assert second["survey_item"]["options"] == ["No", "Yes"]
-        ws.send_json({"type": "message", "content": "Yes"})
+        ws.send_json({"type": "answer", "content": "Yes"})
 
-        assert next_message(ws) == {
-            "type": "data",
-            "content": CustomToken.end_of_interview,
-            "progress": None,
-            "error": None,
-        }
+        assert next_frame(ws) == END
 
     row, messages = stored(database, interview_id)
 
@@ -276,9 +276,9 @@ def test_resumes_where_the_last_session_stopped(
     _, interview_id = interview
 
     with client.websocket_connect("/ws/ai") as ws:
-        assert next_message(ws)["content"] == "Free?"
-        ws.send_json({"type": "message", "content": "Fine"})
-        assert next_message(ws)["content"] == "Agree?"
+        assert next_frame(ws)["content"] == "Free?"
+        ws.send_json({"type": "answer", "content": "Fine"})
+        assert next_frame(ws)["content"] == "Agree?"
 
     # The respondent left mid-question, which the worker could not report.
     row, _ = stored(database, interview_id)
@@ -287,9 +287,9 @@ def test_resumes_where_the_last_session_stopped(
     with client.websocket_connect("/ws/ai?initialized=true") as ws:
         # The stored question is not asked again, but the client that kept its
         # chat is told it is the one awaited.
-        assert next_message(ws)["content"] == "Agree?"
-        ws.send_json({"type": "message", "content": "No"})
-        assert next_message(ws)["content"] == CustomToken.end_of_interview
+        assert next_frame(ws)["content"] == "Agree?"
+        ws.send_json({"type": "answer", "content": "No"})
+        assert next_frame(ws) == END
 
     row, messages = stored(database, interview_id)
     assert row.status == InterviewStatus.COMPLETED
@@ -307,9 +307,9 @@ def test_keeps_an_audio_answers_recording(worker_url, client, database, intervie
     _, interview_id = interview
 
     with client.websocket_connect("/ws/ai") as ws:
-        next_message(ws)
-        ws.send_json({"type": "audio", "content": "Fine", "filename": "a.webm"})
-        assert next_message(ws)["content"] == "Agree?"
+        next_frame(ws)
+        ws.send_json({"type": "answer", "content": "Fine", "audio_filename": "a.webm"})
+        assert next_frame(ws)["content"] == "Agree?"
 
     _, messages = stored(database, interview_id)
     assert (messages[1].message_type, messages[1].audio_file) == (
@@ -322,9 +322,9 @@ def test_a_skip_is_stored_as_the_skip_token(worker_url, client, database, interv
     _, interview_id = interview
 
     with client.websocket_connect("/ws/ai") as ws:
-        next_message(ws)
-        ws.send_json({"type": "message", "content": CustomToken.skip_question})
-        assert next_message(ws)["content"] == "Agree?"
+        next_frame(ws)
+        ws.send_json({"type": "skip"})
+        assert next_frame(ws)["content"] == "Agree?"
 
     _, messages = stored(database, interview_id)
     assert messages[1].content == CustomToken.skip_question
@@ -348,7 +348,7 @@ def test_an_unreachable_worker_is_worth_waiting_for(
     # a failure nobody explained is spent.
     waiting = {"type": "waiting", "reason": "busy", "retry_after": 15}
     assert frames[:4] == [waiting] * 4
-    assert frames[4]["error"] == "InferenceError"
+    assert frames[4] == {"type": "error"}
     row, messages = stored(database, interview_id)
     assert (row.status, messages) == (InterviewStatus.INACTIVE, [])
 
@@ -362,25 +362,49 @@ def test_a_worker_for_another_runtime_version_is_refused(
 
     with client.websocket_connect("/ws/ai") as ws:
         # Misdeployed: waiting will not fix it.
-        assert ws.receive_json()["error"] == "InferenceError"
+        assert ws.receive_json() == {"type": "error"}
 
     _, messages = stored(database, interview_id)
     assert messages == []
 
 
-@pytest.mark.anyio
-async def test_a_security_override_is_read_as_its_answer():
-    class Socket:
-        async def receive_json(self):
-            return {"type": "message", "content": "override"}
+class Socket:
+    """A client socket that sends one frame."""
 
-    answer = await WebsocketMessageHandler(Socket()).read_answer(  # ty:ignore[invalid-argument-type]
-        InputRequested(message_id=7, expects=InputKind.SECURITY_OVERRIDE), {}
+    def __init__(self, frame: dict):
+        self.frame = frame
+
+    async def receive_text(self) -> str:
+        return json.dumps(self.frame)
+
+
+def read_answer(frame: dict, expects: InputKind) -> InputEvent:
+    handler = WebsocketMessageHandler(Socket(frame))  # ty:ignore[invalid-argument-type]
+    request = InputRequested(message_id=7, expects=expects)
+    return asyncio.run(handler.read_answer(request, {}))
+
+
+def test_a_security_override_is_read_as_its_answer():
+    answer = read_answer(
+        {"type": "security_override", "answer": "override"},
+        InputKind.SECURITY_OVERRIDE,
     )
-
     assert answer == SecurityOverrideAnswer(
         message_id=7, answer=SecurityOverride.OVERRIDE
     )
+
+
+@pytest.mark.parametrize(
+    ("frame", "expects"),
+    [
+        ({"type": "answer", "content": "Fine"}, InputKind.SECURITY_OVERRIDE),
+        ({"type": "skip"}, InputKind.SECURITY_OVERRIDE),
+        ({"type": "security_override", "answer": "accept"}, InputKind.FREE_TEXT),
+    ],
+)
+def test_an_answer_to_something_else_is_refused(frame, expects):
+    with pytest.raises(UnexpectedFrame):
+        read_answer(frame, expects)
 
 
 def test_interviews_start_on_the_default_runtime_version(database, interview):
@@ -400,12 +424,12 @@ async def test_a_timed_message_a_suggested_probe_and_an_ending_are_kept(
     project_id, interview_id = interview
     sent: list[dict] = []
 
-    class Socket:
-        async def send_json(self, data):
-            sent.append(data)
+    class Respondent:
+        async def send(self, frame):
+            sent.append(frame.model_dump(mode="json"))
 
     sink = EventSink(
-        websocket=Socket(),  # ty:ignore[invalid-argument-type]
+        respondent=Respondent(),  # ty:ignore[invalid-argument-type]
         db=database,
         project_id=project_id,
         interview_id=interview_id,
@@ -440,7 +464,10 @@ async def test_a_timed_message_a_suggested_probe_and_an_ending_are_kept(
         (timed, None),
         (None, "Why?"),
     ]
-    assert [frame.get("as_modal") for frame in sent[:2]] == [True, False]
+    assert [(frame["timed"], frame["as_modal"]) for frame in sent[:2]] == [
+        (True, True),
+        (False, False),
+    ]
     assert row.end_reason == InterviewEndReason.CONDITION
 
 

@@ -15,12 +15,7 @@ from ainterviewer.interview_guides.types import SecurityOverride
 from ainterviewer.lpm.types import CustomToken
 
 from .api.dashboard.assistance import ChatMessage
-from .api.websockets.schemas import (
-    OutgoingData,
-    OutgoingHistoryMessage,
-    OutgoingMessage,
-    ReceivedData,
-)
+from .api.websockets.schemas import ClientFrame, ServerFrame
 from .auth import AuthToken, InterviewToken
 from .schemas.common import ApiError
 from .services.email.participant_template import TemplatePlaceholder
@@ -39,10 +34,8 @@ EXTRA_MODELS = [
     ChatMessage,
     CustomToken,
     InterviewToken,
-    OutgoingData,
-    OutgoingHistoryMessage,
-    OutgoingMessage,
-    ReceivedData,
+    ClientFrame,
+    ServerFrame,
     SecurityOverride,
     TemplatePlaceholder,
 ]

@@ -19,7 +19,7 @@ from ainterviewer.interview_guides.localized import (
 )
 from ainterviewer.types import InterviewStatus, MessageRole
 from app.api.websockets.interviews.replay import replay_history
-from app.api.websockets.schemas import OutgoingHistoryMessage
+from app.api.websockets.schemas import HistoryFrame
 from app.collab.guide_doc import new_doc, read_guide, roots
 from app.collab.parts import _validate_guide
 from app.db.search.survey_answers import AnswerRow, values_of
@@ -281,10 +281,12 @@ def test_a_resumed_interview_replays_the_grid_with_its_answer():
     # The client draws the answered grid from the item and the stored answer,
     # so both go out as they are, mid-history and as the last message.
     replayed, _ = replay_history([grid, message(1, MessageRole.USER, answer), probe])
-    assert isinstance(question := replayed[0], OutgoingHistoryMessage)
+    assert isinstance(question := replayed[0], HistoryFrame)
     assert question.survey_item == item
-    assert replayed[1].content == answer
+    assert isinstance(answered := replayed[1], HistoryFrame)
+    assert answered.content == answer
     replayed, _ = replay_history([grid, message(1, MessageRole.USER, answer)])
-    assert isinstance(question := replayed[0], OutgoingHistoryMessage)
+    assert isinstance(question := replayed[0], HistoryFrame)
     assert question.survey_item == item
-    assert replayed[-1].content == answer
+    assert isinstance(answered := replayed[-1], HistoryFrame)
+    assert answered.content == answer

@@ -31,14 +31,13 @@ from ....db.repositories.project import ContentSource
 from ....dependencies import DBSession
 from ....runtime.history import history_records
 from ....runtime.workers import WorkerFailed, WorkerUnavailable, check_worker, run_url
-from ....schemas.interviews import WaitingFrame
 from ....services import inference_warmup
 from ....services.embeddings.client import embedding_client
 from ....services.embeddings.queue import QueueEmbedder, chunk_queue
 from ..auth import authenticate_or_close
 from ..handler import WebsocketMessageHandler
 from ..manager import session_manager
-from ..schemas import OutgoingData
+from ..schemas import ControlFrame, ErrorFrame, ServerFrame, WaitingFrame
 from .events import EventSink
 from .replay import replay_history, resume_message
 
@@ -136,7 +135,7 @@ async def run_with_waits[I: _StoredInterview](
     interview: I,
     run: Callable[[I], Awaitable[None]],
     reload: Callable[[], I],
-    send: Callable[[dict], Awaitable[Any]],
+    send: Callable[[ServerFrame], Awaitable[Any]],
     interview_id,
 ) -> bool:
     """`run` the interview from what is stored, and run it again from what is
@@ -152,7 +151,7 @@ async def run_with_waits[I: _StoredInterview](
     since the interview last got further -- a respondent who waited through
     one cold start is not charged for it at the next. Then, or for a failure
     not worth waiting for, the respondent is told the interview cannot go on
-    (`OutgoingData(error="InferenceError")`) and the socket closes cleanly.
+    (`ErrorFrame`) and the socket closes cleanly.
 
     True once a run went to the end, False once the respondent was told it
     cannot. The respondent leaving and the interview being deleted are not
@@ -206,11 +205,7 @@ async def run_with_waits[I: _StoredInterview](
             failure,
         )
         try:
-            await send(
-                WaitingFrame(reason=wait.reason, retry_after=wait.seconds).model_dump(
-                    mode="json"
-                )
-            )
+            await send(WaitingFrame(reason=wait.reason, retry_after=wait.seconds))
         except Exception:
             # Nobody left to wait for: the respondent closed the page.
             logger.debug("Interview %s stopped waiting: websocket closed", interview_id)
@@ -219,7 +214,7 @@ async def run_with_waits[I: _StoredInterview](
 
 
 async def _report_failure(
-    send: Callable[[dict], Awaitable[Any]], exc: Exception, interview_id
+    send: Callable[[ServerFrame], Awaitable[Any]], exc: Exception, interview_id
 ) -> None:
     """Tell the respondent the interview cannot go on, and log why.
 
@@ -232,7 +227,7 @@ async def _report_failure(
     """
     _log_failure(exc, interview_id)
     try:
-        await send(OutgoingData(error="InferenceError").model_dump())
+        await send(ErrorFrame())
     except Exception:
         logger.debug("Interview failure could not be reported: websocket closed")
 
@@ -252,7 +247,7 @@ def _log_failure(exc: Exception, interview_id) -> None:
 
 
 async def _send_redirect(
-    websocket: WebSocket, db: InterviewDataBase, project_id, interview_id
+    respondent: WebsocketMessageHandler, db: InterviewDataBase, project_id, interview_id
 ) -> None:
     """Tell the frontend where to send the respondent, after the end frame,
     when the project redirects how this interview ended. Nothing for an
@@ -260,7 +255,7 @@ async def _send_redirect(
     complete, and `completion_redirect` checks the stored status."""
     frame = db.interviews.completion_redirect(project_id, interview_id)
     if frame is not None:
-        await websocket.send_json(frame.model_dump(mode="json"))
+        await respondent.send(frame)
 
 
 @router.websocket("/ai")
@@ -297,8 +292,8 @@ async def ai_interview_websocket_endpoint(
                 # The frame a reconnect to a deleted interview gets anyway (see
                 # `_run_interview`), so the client starts over instead of
                 # reconnecting into an interview that is no longer there.
-                await websocket.send_json(
-                    OutgoingData(content=CustomToken.restart_interview).model_dump()
+                await WebsocketMessageHandler(websocket).send(
+                    ControlFrame(action="restart")
                 )
             await websocket.close()
         except Exception:
@@ -315,6 +310,8 @@ async def _run_interview(
     interview_id,
     initialized: bool,
 ):
+    respondent = WebsocketMessageHandler(websocket)
+
     # TODO: Implement a better way to handle interview restarts
     try:
         interview = db.interviews.get_interview(
@@ -330,11 +327,7 @@ async def _run_interview(
 
     except (NoResultFound, RestartInterview):
         print("creating new interview")
-        await websocket.send_json(
-            OutgoingData(
-                content=CustomToken.restart_interview,
-            ).model_dump()
-        )
+        await respondent.send(ControlFrame(action="restart"))
         return
 
     # The interview's own language, fixed when it was created. Not a cookie:
@@ -376,7 +369,7 @@ async def _run_interview(
             if continue_from_history and (
                 resumed := resume_message(interview_history, interview.interview_guide)
             ):
-                await websocket.send_json(resumed.model_dump())
+                await respondent.send(resumed)
         else:
             messages, continue_from_history = replay_history(
                 interview_history=interview_history,
@@ -384,12 +377,12 @@ async def _run_interview(
             )
 
             for message in messages:
-                await websocket.send_json(message.model_dump())
+                await respondent.send(message)
 
         if not continue_from_history:
             # Finished already: a reload of the end screen still has to leave
             # for the panel, or the respondent is stuck on it.
-            await _send_redirect(websocket, db, project_id, interview_id)
+            await _send_redirect(respondent, db, project_id, interview_id)
             await websocket.close()
             return
 
@@ -402,7 +395,7 @@ async def _run_interview(
 
     async def run(interview) -> None:
         await _relay(
-            websocket=websocket,
+            respondent=respondent,
             db=db,
             init=Init(
                 project_id=project_id,
@@ -428,10 +421,10 @@ async def _run_interview(
             reload=lambda: db.interviews.get_interview(
                 project_id=project_id, interview_id=interview_id, full=True
             ),
-            send=websocket.send_json,
+            send=respondent.send,
             interview_id=interview_id,
         ):
-            await _send_redirect(websocket, db, project_id, interview_id)
+            await _send_redirect(respondent, db, project_id, interview_id)
     except WebSocketDisconnect:
         pass
     except InterviewGoneError:
@@ -443,16 +436,14 @@ async def _run_interview(
             "Interview %s was deleted mid-session; restarting client", interview_id
         )
         try:
-            await websocket.send_json(
-                OutgoingData(content=CustomToken.restart_interview).model_dump()
-            )
+            await respondent.send(ControlFrame(action="restart"))
         except Exception:
             logger.debug("Restart could not be sent: websocket closed")
 
 
 async def _relay(
     *,
-    websocket: WebSocket,
+    respondent: WebsocketMessageHandler,
     db: InterviewDataBase,
     init: Init,
     last_message_id: int,
@@ -476,7 +467,7 @@ async def _relay(
     started = time.monotonic()
 
     sink = EventSink(
-        websocket=websocket,
+        respondent=respondent,
         db=db,
         project_id=project_id,
         interview_id=interview_id,
@@ -506,7 +497,7 @@ async def _relay(
                 await _pump(
                     engine,
                     sink,
-                    WebsocketMessageHandler(websocket),
+                    respondent,
                     version=version,
                     schema_version=worker.schema_version,
                 )

@@ -42,13 +42,13 @@ from ainterviewer.types import (
 )
 from ainterviewer.utils import now
 
+from ...api.websockets.schemas import RedirectFrame
 from ...schemas.interviews import (
     IntervieweeCreate,
     IntervieweePublic,
     InterviewPublic,
     InterviewSummaryPublic,
     MessagePublic,
-    RedirectFrame,
 )
 from ...schemas.reports import MessageReportCreate, MessageReportPublic
 from ...types import InterviewType, ReportSource, SafetyFlag, render_redirect_url

@@ -11,7 +11,7 @@ from sqlalchemy.orm import Session
 from ainterviewer.interview_guides import InterviewGuide, TimedMessage
 from ainterviewer.types import MessageRole
 from app.api.websockets.interviews.replay import replay_history
-from app.api.websockets.schemas import OutgoingMessage
+from app.api.websockets.schemas import HistoryFrame, MessageFrame
 from app.db.repositories.interview import InterviewRepository
 from app.db.tables import Base, InterviewTable
 from app.types import InterviewType
@@ -52,9 +52,7 @@ def interviews():
         yield InterviewRepository(session)
 
 
-def replay_waiting_on(
-    interviews: InterviewRepository, question: int
-) -> OutgoingMessage:
+def replay_waiting_on(interviews: InterviewRepository, question: int) -> MessageFrame:
     for message_id, role in enumerate([MessageRole.ASSISTANT, MessageRole.USER]):
         interviews.insert_message(
             message_id=message_id,
@@ -76,7 +74,7 @@ def replay_waiting_on(
     )
     replayed, _ = replay_history(interviews.get_messages(INTERVIEW, PROJECT), GUIDE)
     last = replayed[-1]
-    assert isinstance(last, OutgoingMessage)
+    assert isinstance(last, MessageFrame)
     return last
 
 
@@ -117,7 +115,12 @@ def test_a_timed_message_shown_in_a_modal_is_not_replayed_into_the_chat(intervie
 
     replayed, _ = replay_history(rows, guide)
 
-    assert [message.content for message in replayed] == ["Almost done", "Skippable?"]
+    assert [
+        message.content
+        for message in replayed
+        if isinstance(message, HistoryFrame | MessageFrame)
+    ] == ["Almost done", "Skippable?"]
+    assert len(replayed) == 2
 
 
 def test_one_waited_on_goes_out_live_as_a_modal(interviews):
@@ -127,5 +130,5 @@ def test_one_waited_on_goes_out_live_as_a_modal(interviews):
 
     (last,), _ = replay_history(rows, guide)
 
-    assert isinstance(last, OutgoingMessage)
+    assert isinstance(last, MessageFrame)
     assert last.as_modal

@@ -21,7 +21,6 @@ from websockets.exceptions import ConnectionClosedOK
 
 import ainterviewer
 from ainterviewer.agents import AnsweringAgent
-from ainterviewer.lpm.types import CustomToken
 from ainterviewer.synthesize.interviewees import (
     BackgroundInfoOptions,
     InterviewSubject,
@@ -29,7 +28,7 @@ from ainterviewer.synthesize.interviewees import (
 )
 from ainterviewer.types import LanguageCode, MessageRole
 
-from ...api.websockets.schemas import OutgoingData, OutgoingMessage
+from ...api.websockets.schemas import MessageFrame, SecurityFrame
 from ...auth import InterviewToken
 from ...schemas.interviews import InterviewCreate
 from ...settings import app_settings
@@ -119,21 +118,24 @@ async def run_synthetic_answering_agent(
         interview_token.encode()
     ):
         match json_data["type"]:
-            case "data":
-                _ = OutgoingData(**json_data)  # for validation purposes
-
             case "message":
-                message = OutgoingMessage(**json_data)
-                content = json_data["content"]
+                message = MessageFrame(**json_data)
                 if not message.can_answer:
                     agent.messages.append(
-                        {"role": MessageRole.USER, "content": content}
+                        {"role": MessageRole.USER, "content": message.content}
                     )
                 else:
                     response_text = await agent.answer(
-                        content, survey_item=message.survey_item
+                        message.content, survey_item=message.survey_item
                     )
-                    await _send_response(websocket, response_text, delay_before_answer)
+                    await _send_response(
+                        websocket,
+                        {"type": "answer", "content": response_text},
+                        delay_before_answer,
+                    )
+
+            case "security":
+                await _accept_intervention(websocket, SecurityFrame(**json_data))
 
 
 async def run_synthetic_fixed_answers(
@@ -156,7 +158,7 @@ async def run_synthetic_fixed_answers(
     ):
         match json_data["type"]:
             case "message":
-                message = OutgoingMessage(**json_data)
+                message = MessageFrame(**json_data)
                 if message.can_answer:
                     # By the question asked, never by counting: shuffled
                     # sections and conditions change which question comes
@@ -167,21 +169,33 @@ async def run_synthetic_fixed_answers(
                         else None
                     )
                     if message.is_probe or not answer:
-                        response_text = CustomToken.skip_question
-                        delay = None
+                        await _send_response(websocket, {"type": "skip"})
                     else:
-                        response_text = answer
-                        delay = delay_before_answer
+                        await _send_response(
+                            websocket,
+                            {"type": "answer", "content": answer},
+                            delay_before_answer,
+                        )
 
-                    await _send_response(websocket, response_text, delay)
+            case "security":
+                await _accept_intervention(websocket, SecurityFrame(**json_data))
+
+
+async def _accept_intervention(websocket, intervention: SecurityFrame) -> None:
+    """A synthetic respondent lets a security intervention go ahead; one it
+    cannot override goes ahead without it."""
+    if intervention.respondent_override:
+        await _send_response(
+            websocket, {"type": "security_override", "answer": "accept"}
+        )
 
 
 async def _send_response(
     websocket,
-    response_text: str,
+    frame: dict[str, Any],
     delay_before_answer: tuple[float, float] | None = None,
 ):
-    """Send a response with optional delay."""
+    """Send a client frame, after an optional delay."""
     if delay_before_answer:
         sleep_time = random.uniform(
             delay_before_answer[0] - delay_before_answer[1],
@@ -191,12 +205,13 @@ async def _send_response(
         await asyncio.sleep(sleep_time)
 
     # NOTE:
-    # Send the wire payload directly rather than round-tripping through
-    # `ReceivedData`. This is the *client* half of the socket, and the server
-    # parses what it sends back into that same model -- so any `mode="before"`
-    # validator on it would be applied twice to synthetic answers. That is how
-    # the old `escape_html` validator produced `&amp;#x27;` in stored messages.
-    await websocket.send(json.dumps({"type": "message", "content": response_text}))
+    # Send the wire payload directly rather than round-tripping through the
+    # client frame models. This is the *client* half of the socket, and the
+    # server parses what it sends back into those same models -- so any
+    # `mode="before"` validator on them would be applied twice to synthetic
+    # answers. That is how the old `escape_html` validator produced `&amp;#x27;`
+    # in stored messages.
+    await websocket.send(json.dumps(frame))
 
 
 async def add_interviewee(

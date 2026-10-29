@@ -56,7 +56,7 @@ def test_a_question_left_unanswered_pairs_with_nothing():
         ("Yes", MessageType.TEXT, True),
         ("  ", MessageType.TEXT, False),
         (CustomToken.skip_question.value, MessageType.TEXT, False),
-        (f" {CustomToken.no_answer.value}\n", MessageType.TEXT, False),
+        (f" {CustomToken.end_of_interview.value}\n", MessageType.TEXT, False),
         ("Yes", MessageType.CUSTOM_TOKEN, False),
     ],
 )

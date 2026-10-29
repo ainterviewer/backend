@@ -42,8 +42,6 @@ TOKEN_LABELS = {
     "<|endofinterview|>": "Interview complete",
     "<|skipquestion|>": "Question skipped",
     "<|skipsection|>": "Section skipped",
-    "<|noanswer|>": "No answer",
-    "<|restartinterview|>": "Interview restarted",
 }
 _TOKEN = re.compile("|".join(re.escape(token) for token in TOKEN_LABELS))
 
