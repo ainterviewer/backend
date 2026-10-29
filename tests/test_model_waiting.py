@@ -3,7 +3,9 @@ for on the open socket; one whose model is not coming is told that instead.
 
 `run_with_waits` is the interview websocket's loop, driven here with a fake
 interview run, a fake clock and a list for the socket: what is tested is
-what the respondent is sent, and when the turn is tried again.
+what the respondent is sent, and when the turn is tried again. A run fails
+the way a worker session does: with the worker's `Error` (`WorkerFailed`),
+or with a worker that cannot be used (`WorkerUnavailable`).
 """
 
 import asyncio
@@ -12,11 +14,11 @@ from types import SimpleNamespace
 
 import httpx
 import pytest
-from any_llm.exceptions import AuthenticationError, ProviderError
 from fastapi import WebSocketDisconnect
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
+from ainterviewer.events import Error, ErrorCode
+from ainterviewer.exceptions import UnavailableReason
 from app.api.websockets.interviews import ai
 from app.api.websockets.interviews.ai import (
     EXPLAINED_WAIT,
@@ -26,17 +28,30 @@ from app.api.websockets.interviews.ai import (
     run_with_waits,
     wait_for,
 )
+from app.runtime.workers import WorkerFailed, WorkerUnavailable
 from app.services import inference_warmup
 from app.settings import app_settings
 
 SELF_HOSTED = "openai/gpt-oss-120b"
 
 
-def starting(retry_after: int = 90) -> ModelUnavailable:
-    return ModelUnavailable("m", UnavailableReason.STARTING, retry_after=retry_after)
+def failed(code: ErrorCode, **unavailable) -> WorkerFailed:
+    return WorkerFailed("0.10", Error(code=code, **unavailable))
 
 
-DOWN = ModelUnavailable("m", UnavailableReason.DOWN, retry_after=None)
+def starting(retry_after: int = 90) -> WorkerFailed:
+    return failed(
+        ErrorCode.INFERENCE_UNAVAILABLE,
+        reason=UnavailableReason.STARTING,
+        retry_after=retry_after,
+    )
+
+
+DOWN = failed(
+    ErrorCode.INFERENCE_UNAVAILABLE, reason=UnavailableReason.DOWN, retry_after=None
+)
+# A 5xx, a timeout: the model failed and nobody said why.
+UNEXPLAINED = failed(ErrorCode.INFERENCE_UNAVAILABLE)
 
 
 class Clock:
@@ -103,17 +118,27 @@ class Interview:
     [
         (starting(87), Wait("starting", 87, EXPLAINED_WAIT)),
         (
-            ModelUnavailable("m", UnavailableReason.BUSY, retry_after=5),
+            failed(
+                ErrorCode.INFERENCE_UNAVAILABLE,
+                reason=UnavailableReason.BUSY,
+                retry_after=5,
+            ),
             Wait("busy", 5, EXPLAINED_WAIT),
         ),
         # The proxy says nothing is coming: no wait at all.
         (DOWN, None),
         # Nobody explained it: a short wait, on a short budget.
+        (UNEXPLAINED, Wait("busy", UNEXPLAINED_RETRY_AFTER, UNEXPLAINED_WAIT)),
+        # A worker down or restarting, as during a deploy.
         (
-            ProviderError("500"),
+            WorkerUnavailable("0.10", "unreachable", transient=True),
             Wait("busy", UNEXPLAINED_RETRY_AFTER, UNEXPLAINED_WAIT),
         ),
-        (AuthenticationError("bad key"), None),
+        # The provider refused, or the engine hit a bug.
+        (failed(ErrorCode.INFERENCE_ERROR), None),
+        (failed(ErrorCode.INTERNAL), None),
+        # Misdeployed: wrong until someone fixes it.
+        (WorkerUnavailable("0.10", "reports 0.11"), None),
         # Our own bug: no better on the second try.
         (RuntimeError("bug"), None),
     ],
@@ -167,7 +192,7 @@ def test_waiting_stops_at_its_budget(clock):
 
 
 def test_an_unexplained_failure_gets_a_short_budget(clock):
-    interview = Interview([ProviderError("502")] * 10)
+    interview = Interview([UNEXPLAINED] * 10)
 
     assert interview.go() is False
     assert sum(clock.pauses) <= UNEXPLAINED_WAIT
@@ -177,7 +202,7 @@ def test_an_unexplained_failure_gets_a_short_budget(clock):
 def test_a_turn_that_gets_further_starts_a_new_budget(clock):
     """Each failure comes after a turn that stored something: a respondent
     who waited through one cold start is not charged for it at the next."""
-    failures = [ProviderError("502")] * 10
+    failures = [UNEXPLAINED] * 10
     interview = Interview(failures, progress=True)
 
     assert interview.go() is True

@@ -9,6 +9,7 @@ from .newsletter import NewsletterRepository
 from .participant import ParticipantRepository
 from .project import ProjectRepository
 from .reports import ReportRepository
+from .runtime import RuntimeRepository
 from .stats import StatsRepository
 from .test import TestRepository
 from .user import UserRepository
@@ -27,6 +28,7 @@ __all__ = [
     "ParticipantRepository",
     "ProjectRepository",
     "ReportRepository",
+    "RuntimeRepository",
     "StatsRepository",
     "TestRepository",
     "UserRepository",

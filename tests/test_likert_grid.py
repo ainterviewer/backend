@@ -12,7 +12,6 @@ from zoneinfo import ZoneInfo
 
 from pycrdt import Doc
 
-from ainterviewer.interfaces import OutgoingHistoryMessage
 from ainterviewer.interview_guides import GridRow, InterviewGuide, LikertGridItem
 from ainterviewer.interview_guides.localized import (
     LocalizedInterviewGuide,
@@ -20,6 +19,7 @@ from ainterviewer.interview_guides.localized import (
 )
 from ainterviewer.types import InterviewStatus, MessageRole
 from app.api.websockets.interviews.replay import replay_history
+from app.api.websockets.schemas import OutgoingHistoryMessage
 from app.collab.guide_doc import new_doc, read_guide, roots
 from app.collab.parts import _validate_guide
 from app.db.search.survey_answers import AnswerRow, values_of

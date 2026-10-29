@@ -221,7 +221,7 @@ def test_completing_records_the_end_reason_and_reopening_clears_it(db):
     def stored():
         return database.interviews.session.get(InterviewTable, interview_id)
 
-    database.update_interview_status(
+    database.interviews.update_interview_status(
         project_id,
         interview_id,
         status=InterviewStatus.COMPLETED,
@@ -230,7 +230,7 @@ def test_completing_records_the_end_reason_and_reopening_clears_it(db):
     database.interviews.session.expire_all()
     assert stored().end_reason == InterviewEndReason.CONDITION
 
-    database.update_interview_status(
+    database.interviews.update_interview_status(
         project_id, interview_id, status=InterviewStatus.INACTIVE
     )
     database.interviews.session.expire_all()

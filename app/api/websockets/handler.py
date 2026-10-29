@@ -1,61 +1,57 @@
 from fastapi import WebSocket
-from pydantic import UUID4
 
-from ainterviewer.interfaces import (
-    IOProtocol,
-    OutgoingData,
-    OutgoingMessage,
-    ReceivedData,
+from ainterviewer.events import (
+    InputEvent,
+    InputKind,
+    InputRequested,
+    SecurityOverrideAnswer,
+    UserMessage,
 )
+from ainterviewer.interview_guides.types import SecurityOverride
+from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageType
 
+from .schemas import ReceivedData
 
-class WebsocketMessageHandler(IOProtocol):
-    def __init__(self, websocket: WebSocket, project_id: UUID4, interview_id: UUID4):
+
+class WebsocketMessageHandler:
+    """Reads the respondent's answers off the client websocket, as the input
+    events a worker takes."""
+
+    def __init__(self, websocket: WebSocket):
         self.ws: WebSocket = websocket
-        self.project_id = project_id
-        self.interview_id = interview_id
 
-    async def send_data(self, data: OutgoingData | OutgoingMessage):
-        await self.ws.send_json(data.model_dump())
+    async def read_answer(
+        self, request: InputRequested, audio_files: dict[int, str]
+    ) -> InputEvent:
+        """The respondent's next frame, as the answer to `request`.
 
-    async def receive_message(
-        self,
-        message_id: int,
-        message_type: MessageType | None = None,
-    ) -> tuple[str, MessageType, str | None]:
+        An audio answer's recording stays here, in `audio_files` under the
+        id the answer will be recorded with: the engine has no use for it.
+        """
         data = ReceivedData(**await self.ws.receive_json())
 
-        if data.type in ("message", "audio"):
-            text = data.content
-            if not message_type:
-                message_type = (
-                    MessageType.AUDIO if data.type == "audio" else MessageType.TEXT
-                )
+        if request.expects == InputKind.SECURITY_OVERRIDE:
+            # Given in the intervention's modal, as the content of a message.
+            return SecurityOverrideAnswer(
+                message_id=request.message_id,
+                answer=SecurityOverride(data.content),
+            )
 
-        elif data.type == "image":  # noqa: SIM102 (placeholder for the image branch)
-            # NOTE: The actual images are send over API, and the path is send
-            # over the websocket
+        if data.type == "image":
+            # Images are uploaded over HTTP; no answer arrives as one.
+            raise ValueError("Image answers are not supported")
 
-            if data.filename is None:
-                raise ValueError()
+        if data.type == "audio" and data.filename is not None:
+            audio_files[request.message_id] = data.filename
 
-            # image_path = (
-            #     interview_storage.image_path(self.interview_id)
-            #     / data.filename
-            # )
+        if data.content == CustomToken.skip_question:
+            return UserMessage(message_id=request.message_id, skip=True)
 
-            # FIXME: This should not happen in this class / method
-            # image_description = self.visual_agent.describe_image(image_path)
-
-            # TODO: Add image description to the database
-            # NOTE: The image description is added to the interview_messages
-            #
-            # text = (
-            #     "The user uploaded an image with the following description:\n\n"
-            #     + image_description
-            # )
-
-        audio_file = data.filename if data.type == "audio" else None
-
-        return text, message_type or data.type, audio_file  # ty:ignore[invalid-return-type]
+        return UserMessage(
+            message_id=request.message_id,
+            content=data.content,
+            message_type=MessageType.AUDIO
+            if data.type == "audio"
+            else MessageType.TEXT,
+        )

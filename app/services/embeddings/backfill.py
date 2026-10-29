@@ -21,14 +21,13 @@ from sqlalchemy import select
 from ainterviewer.embedding import (
     DEFAULT_POLICY,
     ChunkPolicy,
-    chunks_from_history,
-    message_chunk,
+    EmbeddingChunk,
+    chunks_for_records,
 )
-from ainterviewer.interfaces import EmbeddingChunk
-from ainterviewer.interview_guides.history import InterviewHistory
 
 from ...db.crud import InterviewDataBase
 from ...db.tables import InterviewTable, MessageTable
+from ...runtime.history import history_records
 from ...types import EmbeddingTask, InterviewType
 from .client import EmbeddingClient, EmbeddingUnavailable
 from .service import EmbeddingService
@@ -55,50 +54,19 @@ def chunks_for_interview(
     messages: list[MessageTable],
     policy: ChunkPolicy = DEFAULT_POLICY,
 ) -> list[EmbeddingChunk]:
-    """Every chunk derivable from one stored interview.
+    """Every chunk derivable from one stored interview, built by the library
+    exactly as the interview emitted them live."""
+    if interview.interview_guide is None:
+        raise ValueError("interview guide is not set")
 
-    Message chunks are built straight from the rows, because that is where the
-    message ids are. QA-pair and interview chunks come from the history
-    reconstruction, because that is where the question grouping is -- the same
-    reconstruction the interview loop uses to resume, and the same renderer it
-    uses to emit chunks live.
-    """
-    chunks: list[EmbeddingChunk] = [
-        chunk
-        for message in messages
-        if (
-            chunk := message_chunk(
-                project_id=interview.project_id,
-                interview_id=interview.id,
-                message_id=message.message_id,
-                content=message.content,
-                role=message.role,
-                message_type=message.message_type,
-                language=interview.language,
-                section=message.section,
-                main_question=message.main_question,
-                sub_question=message.sub_question,
-                skipped_by_condition=message.skipped_by_condition,
-                policy=policy,
-            )
-        )
-        is not None
-    ]
-
-    history = InterviewHistory()
-    history.process_history(messages, interview.interview_guide)
-
-    chunks.extend(
-        chunks_from_history(
-            history,
-            project_id=interview.project_id,
-            interview_id=interview.id,
-            language=interview.language,
-            policy=policy,
-        )
+    return chunks_for_records(
+        interview.interview_guide,
+        history_records(messages),
+        project_id=interview.project_id,
+        interview_id=interview.id,
+        language=interview.language,
+        policy=policy,
     )
-
-    return chunks
 
 
 def pending_chunks(

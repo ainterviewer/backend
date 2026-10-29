@@ -27,7 +27,7 @@ from sqlalchemy import (
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session, aliased, joinedload
 
-from ainterviewer.interfaces import EmbeddingChunk
+from ainterviewer.embedding import EmbeddingChunk
 from ainterviewer.interview_guides import Image
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, InterviewStatus, MessageRole, MessageType

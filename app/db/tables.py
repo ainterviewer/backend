@@ -18,6 +18,7 @@ from sqlalchemy import (
     event,
     inspect,
     select,
+    text,
 )
 from sqlalchemy import Enum as SQLEnum
 from sqlalchemy.ext.associationproxy import association_proxy
@@ -27,7 +28,6 @@ from sqlalchemy.sql import func
 
 from ainterviewer.agents.config import AgentConfigs
 from ainterviewer.config import InterviewConfig
-from ainterviewer.interfaces import SecurityIntervention
 from ainterviewer.interview_guides import (
     Image,
     InterviewGuide,
@@ -36,6 +36,7 @@ from ainterviewer.interview_guides import (
     LocalizedWelcome,
     SurveyItem,
 )
+from ainterviewer.interview_guides.types import SecurityIntervention
 from ainterviewer.synthesize.interviewees import (
     DEFAULT_BACKGROUND_INFO_OPTIONS,
     BackgroundInfoOptions,
@@ -73,6 +74,7 @@ from ..types import (
     ReportReason,
     ReportSource,
     ReportStatus,
+    RuntimeVersionStatus,
     SafetyFlag,
     Scope,
     TestRunStatus,
@@ -1093,6 +1095,36 @@ class ExperimentAssignmentTable(Base):
 #############
 
 
+class RuntimeVersionTable(Base):
+    """A runtime version: one interview engine, at one library version, run by
+    its own worker (`app.runtime`).
+
+    Released as `X.Y` and run from the image `worker:X.Y`, which patch
+    releases move; a preview is named `X.Y-<label>` and pinned to `image`.
+    """
+
+    __tablename__ = "runtime_version"
+    __table_args__ = (
+        # At most one default, the runtime version new projects start on.
+        Index(
+            "uq_runtime_version_default",
+            "is_default",
+            unique=True,
+            sqlite_where=text("is_default"),
+            postgresql_where=text("is_default"),
+        ),
+    )
+
+    version: Mapped[str] = mapped_column(unique=True)
+    status: Mapped[RuntimeVersionStatus] = mapped_column(SQLEnum(RuntimeVersionStatus))
+    #: A preview's pinned image; a release runs `worker:X.Y`.
+    image: Mapped[str | None] = mapped_column(default=None)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    deprecated_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    retire_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+
+
 class InterviewTable(Base):
     __tablename__ = "interview"
     __table_args__ = (
@@ -1131,6 +1163,13 @@ class InterviewTable(Base):
     created_at: Mapped[datetime.datetime] = mapped_column(default=now)
     last_updated: Mapped[datetime.datetime | None] = mapped_column(onupdate=now)
     total_time_spent: Mapped[int] = mapped_column(default=0)
+    #: The runtime version this interview runs on, set when it is created.
+    runtime_version: Mapped[str | None] = mapped_column(default=None)
+    #: The library version each session ran on, as its worker reported it,
+    #: in order: the exact engine behind every part of the transcript.
+    runtime_lib_versions: Mapped[list[str]] = mapped_column(
+        JSON, default=list, server_default=sa.text("'[]'")
+    )
     survey_token: Mapped[str | None] = mapped_column()
     user_agent: Mapped[str | None] = mapped_column()
     ip_address: Mapped[str | None] = mapped_column()

@@ -388,6 +388,17 @@ class InferenceSettings(ConfigSection):
     warm_up: bool = True
 
 
+class RuntimeSettings(ConfigSection):
+    """The workers interviews run on, one per runtime version."""
+
+    #: Where the worker for a runtime version listens, with `{name}` its
+    #: version as a service name: `0.10` is `0-10`. Without `{name}` every
+    #: runtime version goes to one worker, e.g. `http://localhost:8700` for one
+    #: run from a library checkout; it must report the runtime version asked
+    #: for.
+    worker_url: str = "http://ainterviewer-worker-{name}:8700"
+
+
 class ServiceSettings(BaseSettings):
     """Different extra services required to run the app"""
 
@@ -397,6 +408,7 @@ class ServiceSettings(BaseSettings):
     assistance: AssistanceSettings = AssistanceSettings()
     translation: TranslationSettings = TranslationSettings()
     inference: InferenceSettings = InferenceSettings()
+    runtime: RuntimeSettings = RuntimeSettings()
 
     # `forbid` refuses unknown keys under [services], but pydantic-settings
     # then hands every .env line that is not one of these fields over as an

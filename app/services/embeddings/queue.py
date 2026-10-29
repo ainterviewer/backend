@@ -11,7 +11,7 @@ costs freshness, not data. Blocking here would cost a respondent their session.
 import asyncio
 import logging
 
-from ainterviewer.interfaces import EmbeddingChunk
+from ainterviewer.embedding import EmbeddingChunk
 
 logger = logging.getLogger(__name__)
 
@@ -68,7 +68,7 @@ class ChunkQueue:
 
 
 class QueueEmbedder:
-    """`EmbeddingProtocol` implementation backed by a `ChunkQueue`."""
+    """Hands the chunks a worker emits to a `ChunkQueue`, never blocking."""
 
     def __init__(self, queue: ChunkQueue):
         self.queue = queue

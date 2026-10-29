@@ -1,15 +1,11 @@
 """Replaying a stored interview to a respondent who reconnects."""
 
-from ainterviewer.interfaces import (
-    OutgoingData,
-    OutgoingHistoryMessage,
-    OutgoingMessage,
-)
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
 
 from ....schemas.interviews import MessagePublic
+from ..schemas import OutgoingData, OutgoingHistoryMessage, OutgoingMessage
 
 
 def _can_skip(message: MessagePublic, interview_guide: InterviewGuide | None) -> bool:

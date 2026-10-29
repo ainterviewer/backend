@@ -8,10 +8,13 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import SecurityIntervention, SecurityOverride
 from ainterviewer.interview_guides import InterviewGuide, TimedMessage
 from ainterviewer.interview_guides.history import InterviewHistory
-from ainterviewer.interview_guides.types import ConditionAction
+from ainterviewer.interview_guides.types import (
+    ConditionAction,
+    SecurityIntervention,
+    SecurityOverride,
+)
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
 from app.api.websockets.interviews.replay import resume_message

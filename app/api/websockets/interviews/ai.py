@@ -1,48 +1,36 @@
 # FIXME:
 # - Do we need different cookies for the AI and Human interviews?
-# - Handle errors, e.g. when security agent raises an error
 
 # NOTE:
 # - Consider changing to server side events instead of websockets if it
 # improves unstable connections
 
 import asyncio
+import json
 import time
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from typing import Any, Literal, Protocol
 
-from any_llm.exceptions import (
-    AnyLLMError,
-    AuthenticationError,
-    ContentFilterError,
-    ContextLengthExceededError,
-    GatewayTimeoutError,
-    InsufficientFundsError,
-    InvalidRequestError,
-    MissingApiKeyError,
-    ModelNotFoundError,
-    ProviderError,
-    RateLimitError,
-    UnsupportedParameterError,
-    UnsupportedProviderError,
-    UpstreamProviderError,
-)
 from fastapi import APIRouter, Query, WebSocket, WebSocketDisconnect
-from jinja2 import ChoiceLoader, DictLoader, PackageLoader
 from sqlalchemy.exc import NoResultFound
 from uvicorn.config import logger
+from websockets.asyncio.client import ClientConnection, connect
+from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.exceptions import ModelUnavailable, UnavailableReason
-from ainterviewer.interfaces import OutgoingData
-from ainterviewer.interview import AInterviewer
+from ainterviewer.compat import downgrade_event
+from ainterviewer.events import Error, ErrorCode, Init, InputRequested, InterviewEnded
+from ainterviewer.exceptions import UnavailableReason
 from ainterviewer.lpm.types import CustomToken
+from ainterviewer.types import InterviewStatus
 
 from ....db.crud import InterviewDataBase
 from ....db.repositories.errors import InterviewGoneError, NotPublishedError
 from ....db.repositories.project import ContentSource
 from ....dependencies import DBSession
+from ....runtime.history import history_records
+from ....runtime.workers import WorkerFailed, WorkerUnavailable, check_worker, run_url
 from ....schemas.interviews import WaitingFrame
 from ....services import inference_warmup
 from ....services.embeddings.client import embedding_client
@@ -50,6 +38,8 @@ from ....services.embeddings.queue import QueueEmbedder, chunk_queue
 from ..auth import authenticate_or_close
 from ..handler import WebsocketMessageHandler
 from ..manager import session_manager
+from ..schemas import OutgoingData
+from .events import EventSink
 from .replay import replay_history, resume_message
 
 #: Agents a test run's interviewer model leaves alone: the synthetic
@@ -74,43 +64,22 @@ class RestartInterview(Exception):
     pass
 
 
-# Passes on its own: the provider is busy, briefly unreachable, or still coming
-# up. ProviderError is any-llm's catch-all for 5xx, timeouts and connection
-# failures, which belong here for the same reason. A provider that said why it
-# cannot serve, and for how long, comes as `ModelUnavailable` instead (raised
-# by the library's `chat`), and is waited on for as long as it said.
-_TRANSIENT_ERRORS = (
-    RateLimitError,
-    GatewayTimeoutError,
-    UpstreamProviderError,
-    ProviderError,
-)
-
-# Rooted in how the project or the deployment is configured, or in the request
-# itself. Retrying reproduces it exactly, so the interview stops instead.
-_FATAL_ERRORS = (
-    ModelNotFoundError,
-    AuthenticationError,
-    MissingApiKeyError,
-    UnsupportedProviderError,
-    UnsupportedParameterError,
-    InsufficientFundsError,
-    ContextLengthExceededError,
-    ContentFilterError,
-    InvalidRequestError,
-)
-
 #: How long a respondent waits on a model the provider says is coming -- an
 #: instance booting, a pool at capacity -- before they are told the interview
 #: cannot continue. Over twice the self-hosted model's two-minute cold start.
 EXPLAINED_WAIT = 300.0
 
-#: The same for a failure nobody explained: a 5xx, a timeout, a dropped
-#: connection. It may well never pass, so it gets about what the frontend's
-#: reconnect cycle used to give it, and is tried again every
-#: `UNEXPLAINED_RETRY_AFTER` seconds.
+#: The same for a failure nobody explained: a 5xx, a timeout, a worker that
+#: cannot be reached or dropped the session. It may well never pass, so it
+#: gets about what the frontend's reconnect cycle used to give it, and is tried
+#: again every `UNEXPLAINED_RETRY_AFTER` seconds.
 UNEXPLAINED_WAIT = 60.0
 UNEXPLAINED_RETRY_AFTER = 15
+
+#: How long a session that has stopped -- the respondent left, or a reconnect
+#: took over -- goes on reading its worker without a frame arriving, before it
+#: takes the worker to have sent everything it had (`_drain`).
+DRAIN_IDLE = 1.0
 
 
 @dataclass(frozen=True)
@@ -125,23 +94,26 @@ class Wait:
 def wait_for(exc: Exception) -> Wait | None:
     """How long the failure `exc` is worth waiting out, or None if it is not.
 
-    What the provider said decides, when it said anything: our proxy names a
-    starting instance, a full pool, and a pool with nothing to start, and only
-    the first two are worth waiting for. Without that, the type does: any-llm's
-    unified errors (turned on process-wide by `app.settings`). Anything that is
-    not one of theirs came from our own code, and a bug does not become less
-    of one on the second attempt.
+    What the provider said decides, when it said anything: the worker passes
+    it on in its `Error` (`reason`, `retry_after`). Our proxy names a starting
+    instance, a full pool, and a pool with nothing to start, and only the first
+    two are worth waiting for. A model failure nobody explained, and a worker
+    that cannot be reached or dropped the session, get a short wait in case it
+    passes. Anything else is a refusal, a misdeployment or a bug, none of which
+    becomes less of one on the second attempt.
     """
-    if isinstance(exc, ModelUnavailable):
-        if exc.retry_after is None:
+    if isinstance(exc, WorkerFailed):
+        error = exc.error
+        if error.code != ErrorCode.INFERENCE_UNAVAILABLE:
             return None
-        reason = "starting" if exc.reason is UnavailableReason.STARTING else "busy"
-        return Wait(reason, max(exc.retry_after, 1), EXPLAINED_WAIT)
+        if error.reason is None:
+            return Wait("busy", UNEXPLAINED_RETRY_AFTER, UNEXPLAINED_WAIT)
+        if error.retry_after is None:
+            return None
+        reason = "starting" if error.reason is UnavailableReason.STARTING else "busy"
+        return Wait(reason, max(error.retry_after, 1), EXPLAINED_WAIT)
 
-    if isinstance(exc, _FATAL_ERRORS):
-        return None
-
-    if isinstance(exc, _TRANSIENT_ERRORS):
+    if isinstance(exc, WorkerUnavailable) and exc.transient:
         return Wait("busy", UNEXPLAINED_RETRY_AFTER, UNEXPLAINED_WAIT)
 
     return None
@@ -174,7 +146,7 @@ async def run_with_waits[I: _StoredInterview](
     reason and the time to the next try, and keeps the socket: closing it to
     have the browser reconnect would replay the chat and look like a lost
     connection, which it is not. The turn that failed is run again from the
-    stored messages, as a reconnect would.
+    stored messages, in a new worker session, as a reconnect would.
 
     Waiting stops at the failure's budget, counted from the first failure
     since the interview last got further -- a respondent who waited through
@@ -267,35 +239,16 @@ async def _report_failure(
 
 def _log_failure(exc: Exception, interview_id) -> None:
     """Say what happened in the detail the person fixing it will need."""
-    if isinstance(exc, ModelUnavailable):
+    if isinstance(exc, WorkerFailed):
+        # The worker logged its own side, with the traceback for a bug.
+        (logger.warning if exc.error.code != ErrorCode.INTERNAL else logger.error)(
+            "Interview %s stopped in its worker: %s", interview_id, exc
+        )
+    elif isinstance(exc, WorkerUnavailable):
         logger.error("Interview %s cannot run: %s", interview_id, exc)
-    elif isinstance(exc, ModelNotFoundError):
-        # Nearly always a project pointing at a model the provider has retired.
-        logger.error(
-            "Interview %s cannot run: the configured model was rejected by the provider (%s)",
-            interview_id,
-            exc,
-        )
-    elif isinstance(exc, (AuthenticationError, MissingApiKeyError)):
-        logger.error(
-            "Interview %s cannot run: provider %s rejected our credentials (%s)",
-            interview_id,
-            getattr(exc, "provider_name", "unknown"),
-            exc,
-        )
-    elif isinstance(exc, AnyLLMError):
-        # Provider-side and already classified; the type and status say enough
-        # without a traceback through library frames.
-        logger.warning(
-            "Interview %s hit a %s from provider %s (status %s): %s",
-            interview_id,
-            type(exc).__name__,
-            getattr(exc, "provider_name", "unknown"),
-            getattr(exc, "status_code", None),
-            exc,
-        )
     else:
-        logger.exception("Unhandled error in interview %s", interview_id)
+        # Called once the failure has been caught, so it is passed in.
+        logger.error("Unhandled error in interview %s", interview_id, exc_info=exc)
 
 
 async def _send_redirect(
@@ -303,7 +256,7 @@ async def _send_redirect(
 ) -> None:
     """Tell the frontend where to send the respondent, after the end frame,
     when the project redirects how this interview ended. Nothing for an
-    interview that has not ended: `interview()` also returns when it does not
+    interview that has not ended: a session also returns when it does not
     complete, and `completion_redirect` checks the stored status."""
     frame = db.interviews.completion_redirect(project_id, interview_id)
     if frame is not None:
@@ -440,22 +393,7 @@ async def _run_interview(
             await websocket.close()
             return
 
-    # Overrides shadow the package templates; anything absent falls through, so
-    # a template added to the library can never go missing for an old project.
-    prompt_loader = ChoiceLoader(
-        [
-            DictLoader(project_localization.prompt_overrides),
-            PackageLoader("ainterviewer.agents.prompts.templates", "EN"),
-        ]
-    )
-
     external_params = db.projects.get_external_param_values_for_interview(interview_id)
-
-    wmh = WebsocketMessageHandler(websocket, project_id, interview_id)
-
-    # None when embedding is disabled, unconfigured or not live, which makes the
-    # interview loop emit no chunks at all.
-    embedder = QueueEmbedder(chunk_queue) if embedding_client.live else None
 
     # Booting the self-hosted model now, if it is down, overlaps the boot
     # with whatever the respondent reads before the first call: a test's
@@ -463,21 +401,25 @@ async def _run_interview(
     inference_warmup.warm_up(agent_configs)
 
     async def run(interview) -> None:
-        async with AInterviewer(
-            io=wmh,
+        await _relay(
+            websocket=websocket,
             db=db,
-            interview_guide=interview.interview_guide,
-            config=project_localization.config,
-            agent_configs=agent_configs,
-            template_loader=prompt_loader,
-            project_id=project_id,
-            interview_id=interview_id,
-            previous_time_spent=interview.total_time_spent,
-            language=language,
-            referable_values=external_params,
-            embedder=embedder,
-        ) as interviewer:
-            await interviewer.interview(interview_history=interview.messages)
+            init=Init(
+                project_id=project_id,
+                interview_id=interview_id,
+                language=language,
+                guide=interview.interview_guide,
+                config=project_localization.config,
+                agent_configs=agent_configs,
+                prompt_overrides=project_localization.prompt_overrides,
+                history=history_records(interview.messages),
+                referable_values=external_params or {},
+                previous_time_spent=interview.total_time_spent,
+            ),
+            last_message_id=max(
+                (message.message_id for message in interview.messages), default=0
+            ),
+        )
 
     try:
         if await run_with_waits(
@@ -506,3 +448,152 @@ async def _run_interview(
             )
         except Exception:
             logger.debug("Restart could not be sent: websocket closed")
+
+
+async def _relay(
+    *,
+    websocket: WebSocket,
+    db: InterviewDataBase,
+    init: Init,
+    last_message_id: int,
+) -> None:
+    """Run one session of the interview on its runtime version's worker,
+    relaying between it and the respondent until it ends.
+
+    The session's status is the backend's to keep, not the worker's: active
+    while it runs, completed when the interview ends, inactive however else it
+    stops -- a worker that crashes cannot say so.
+    """
+    project_id, interview_id = init.project_id, init.interview_id
+
+    version = db.runtimes.interview_version(project_id, interview_id)
+    worker = await check_worker(version)
+    db.runtimes.record_session(project_id, interview_id, worker.lib_version)
+
+    db.interviews.update_interview_status(
+        project_id, interview_id, status=InterviewStatus.ACTIVE
+    )
+    started = time.monotonic()
+
+    sink = EventSink(
+        websocket=websocket,
+        db=db,
+        project_id=project_id,
+        interview_id=interview_id,
+        last_message_id=last_message_id,
+        time_spent=lambda: int(time.monotonic() - started),
+        # None when embedding is disabled, unconfigured or not live, which
+        # drops the worker's chunks.
+        embedder=QueueEmbedder(chunk_queue) if embedding_client.live else None,
+    )
+
+    try:
+        try:
+            engine = await connect(run_url(version), max_size=None)
+        except (OSError, InvalidHandshake) as error:
+            raise WorkerUnavailable(
+                version, f"session refused ({error})", transient=True
+            ) from error
+
+        async with engine:
+            # Everything sent is in the worker's own schema version.
+            await engine.send(
+                json.dumps(
+                    downgrade_event(init.model_dump(mode="json"), worker.schema_version)
+                )
+            )
+            try:
+                await _pump(
+                    engine,
+                    sink,
+                    WebsocketMessageHandler(websocket),
+                    version=version,
+                    schema_version=worker.schema_version,
+                )
+            except ConnectionClosed as error:
+                raise WorkerUnavailable(
+                    version, f"worker dropped the session ({error})", transient=True
+                ) from error
+    finally:
+        if not sink.ended:
+            db.interviews.update_interview_status(
+                project_id,
+                interview_id,
+                status=InterviewStatus.INACTIVE,
+                time_spent=sink.time_spent(),
+            )
+
+
+async def _pump(
+    engine: ClientConnection,
+    sink: EventSink,
+    respondent: WebsocketMessageHandler,
+    *,
+    version: str,
+    schema_version: int,
+) -> None:
+    """Events from the worker to `sink`, and the respondent's answers back,
+    until the worker ends the session or either side goes away."""
+    requests: asyncio.Queue[InputRequested] = asyncio.Queue()
+
+    async def from_engine() -> None:
+        async for frame in engine:
+            event = await sink.handle(json.loads(frame))
+            if isinstance(event, InputRequested):
+                requests.put_nowait(event)
+            elif isinstance(event, InterviewEnded):
+                return
+            elif isinstance(event, Error):
+                raise WorkerFailed(version, event)
+        raise WorkerUnavailable(version, "worker closed the session", transient=True)
+
+    async def to_engine() -> None:
+        while True:
+            request = await requests.get()
+            answer = await respondent.read_answer(request, sink.audio_files)
+            await engine.send(
+                json.dumps(
+                    downgrade_event(answer.model_dump(mode="json"), schema_version)
+                )
+            )
+
+    from_task = asyncio.create_task(from_engine())
+    tasks = {from_task, asyncio.create_task(to_engine())}
+    # Whether the session stops before the worker ended it: the respondent
+    # left, or a reconnect cancelled it.
+    stopped = True
+    try:
+        done, _ = await asyncio.wait(tasks, return_when=asyncio.FIRST_COMPLETED)
+        stopped = from_task not in done
+    finally:
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if stopped and not sink.waiting_for_input:
+            await asyncio.shield(_drain(engine, sink))
+
+    for task in done:
+        task.result()
+
+
+async def _drain(engine: ClientConnection, sink: EventSink) -> None:
+    """Store what the worker still sends once the session has stopped, up to
+    the point where it waits on the respondent.
+
+    The engine emits messages that belong together back to back -- timed
+    messages and the question they go out with -- and a resume reads only
+    what is stored, so a session cut short between them would leave the
+    interview unable to tell which question or probe was next. Nothing more is
+    sent to the respondent: they left, or a newer session has them. A worker
+    still generating, sending nothing for `DRAIN_IDLE`, is left to it: what it
+    has not sent yet is generated again on resume.
+    """
+    sink.forwarding = False
+    while True:
+        try:
+            frame = await asyncio.wait_for(engine.recv(), DRAIN_IDLE)
+        except (TimeoutError, ConnectionClosed):
+            return
+        event = await sink.handle(json.loads(frame))
+        if isinstance(event, InputRequested | InterviewEnded | Error):
+            return

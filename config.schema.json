@@ -339,6 +339,19 @@
       "title": "InferenceSettings",
       "type": "object"
     },
+    "RuntimeSettings": {
+      "additionalProperties": false,
+      "description": "The workers interviews run on, one per runtime version.",
+      "properties": {
+        "worker_url": {
+          "default": "http://ainterviewer-worker-{name}:8700",
+          "title": "Worker Url",
+          "type": "string"
+        }
+      },
+      "title": "RuntimeSettings",
+      "type": "object"
+    },
     "ServiceSettings": {
       "additionalProperties": false,
       "description": "Different extra services required to run the app",
@@ -401,6 +414,12 @@
           "$ref": "#/$defs/InferenceSettings",
           "default": {
             "warm_up": true
+          }
+        },
+        "runtime": {
+          "$ref": "#/$defs/RuntimeSettings",
+          "default": {
+            "worker_url": "http://ainterviewer-worker-{name}:8700"
           }
         }
       },

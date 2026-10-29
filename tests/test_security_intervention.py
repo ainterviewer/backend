@@ -8,17 +8,19 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import (
-    OutgoingData,
-    OutgoingHistoryMessage,
-    OutgoingMessage,
+from ainterviewer.interview_guides import InterviewGuide
+from ainterviewer.interview_guides.types import (
+    ConditionAction,
     SecurityIntervention,
     SecurityOverride,
 )
-from ainterviewer.interview_guides import InterviewGuide
-from ainterviewer.interview_guides.types import ConditionAction
 from ainterviewer.types import MessageRole, MessageType
 from app.api.websockets.interviews.replay import replay_history
+from app.api.websockets.schemas import (
+    OutgoingData,
+    OutgoingHistoryMessage,
+    OutgoingMessage,
+)
 from app.db.repositories.interview import InterviewRepository
 from app.db.tables import Base, InterviewTable
 from app.types import InterviewType

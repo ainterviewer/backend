@@ -11,9 +11,9 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import OutgoingMessage
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, TestType
+from app.api.websockets.schemas import OutgoingMessage
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import ContentRevisionError
 from app.db.tables import Base, TestSetupTable

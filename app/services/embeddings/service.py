@@ -1,6 +1,6 @@
 """Turning chunks into stored vectors."""
 
-from ainterviewer.interfaces import EmbeddingChunk
+from ainterviewer.embedding import EmbeddingChunk
 
 from ...db.crud import InterviewDataBase
 from ...db.repositories.embedding import PendingEmbedding

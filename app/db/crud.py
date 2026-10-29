@@ -4,7 +4,6 @@ from alembic import command as alembic_command
 from sqlalchemy import Engine, select, text
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import PersistenceProtocol
 from app.platform_release import Highlight, PlatformManifest
 
 from .migrations import alembic_config
@@ -19,6 +18,7 @@ from .repositories import (
     ParticipantRepository,
     ProjectRepository,
     ReportRepository,
+    RuntimeRepository,
     StatsRepository,
     TestRepository,
     UserRepository,
@@ -31,13 +31,12 @@ from .triggers import install_triggers, missing_triggers
 logger = logging.getLogger(__name__)
 
 
-class InterviewDataBase(PersistenceProtocol):
+class InterviewDataBase:
     """
     Facade class providing access to all database repositories.
 
-    This class implements the PersistenceProtocol and delegates operations
-    to specialized repositories. All repositories share the same session,
-    ensuring transactional consistency.
+    Delegates operations to specialized repositories. All repositories share
+    the same session, ensuring transactional consistency.
 
     Usage:
         db = InterviewDataBase(session)
@@ -65,6 +64,7 @@ class InterviewDataBase(PersistenceProtocol):
         self.versions: VersionRepository = VersionRepository(session)
         self.content_docs: ContentDocRepository = ContentDocRepository(session)
         self.reports: ReportRepository = ReportRepository(session)
+        self.runtimes: RuntimeRepository = RuntimeRepository(session)
         self.stats: StatsRepository = StatsRepository(session)
 
     # ==================== Database Management ====================
@@ -187,27 +187,3 @@ class InterviewDataBase(PersistenceProtocol):
         self.session.commit()
         self.session.refresh(platform_release_entry)
         return platform_manifest
-
-    # ==================== PersistenceProtocol Implementation ====================
-    # These methods delegate to the InterviewRepository to satisfy the protocol
-
-    def create_interview(self, *args, **kwargs):
-        return self.interviews.create_interview(*args, **kwargs)
-
-    def get_interview(self, *args, **kwargs):
-        return self.interviews.get_interview(*args, **kwargs)
-
-    def update_interview_status(self, *args, **kwargs):
-        return self.interviews.update_interview_status(*args, **kwargs)
-
-    def update_interview_guide(self, *args, **kwargs):
-        return self.interviews.update_interview_guide(*args, **kwargs)
-
-    def insert_message(self, *args, **kwargs):
-        return self.interviews.insert_message(*args, **kwargs)
-
-    async def save_media(self, *args, **kwargs):
-        return await self.interviews.save_media(*args, **kwargs)
-
-    def insert_task(self, *args, **kwargs):
-        return self.interviews.insert_task(*args, **kwargs)

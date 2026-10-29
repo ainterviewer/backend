@@ -17,9 +17,12 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import SecurityIntervention, SecurityOverride
 from ainterviewer.interview_guides import InterviewGuide
-from ainterviewer.interview_guides.types import ConditionAction
+from ainterviewer.interview_guides.types import (
+    ConditionAction,
+    SecurityIntervention,
+    SecurityOverride,
+)
 from ainterviewer.types import MessageRole, MessageType
 from app.db.repositories.interview import SECURITY_TASK, InterviewRepository
 from app.db.repositories.reports import ReportRepository

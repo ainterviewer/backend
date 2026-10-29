@@ -11,16 +11,16 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from ainterviewer.interfaces import (
+from ainterviewer.interview_guides.types import SecurityOverride
+from ainterviewer.lpm.types import CustomToken
+
+from .api.dashboard.assistance import ChatMessage
+from .api.websockets.schemas import (
     OutgoingData,
     OutgoingHistoryMessage,
     OutgoingMessage,
     ReceivedData,
-    SecurityOverride,
 )
-from ainterviewer.lpm.types import CustomToken
-
-from .api.dashboard.assistance import ChatMessage
 from .auth import AuthToken, InterviewToken
 from .schemas.common import ApiError
 from .services.email.participant_template import TemplatePlaceholder

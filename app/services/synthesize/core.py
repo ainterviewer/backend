@@ -21,7 +21,6 @@ from websockets.exceptions import ConnectionClosedOK
 
 import ainterviewer
 from ainterviewer.agents import AnsweringAgent
-from ainterviewer.interfaces import OutgoingData, OutgoingMessage
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.synthesize.interviewees import (
     BackgroundInfoOptions,
@@ -30,6 +29,7 @@ from ainterviewer.synthesize.interviewees import (
 )
 from ainterviewer.types import LanguageCode, MessageRole
 
+from ...api.websockets.schemas import OutgoingData, OutgoingMessage
 from ...auth import InterviewToken
 from ...schemas.interviews import InterviewCreate
 from ...settings import app_settings

@@ -24,7 +24,6 @@ from sqlalchemy.orm import joinedload, noload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql.elements import ColumnElement
 
-from ainterviewer.interfaces import SecurityIntervention, SecurityOverride
 from ainterviewer.interview_guides import (
     Audio,
     Image,
@@ -32,6 +31,7 @@ from ainterviewer.interview_guides import (
     SurveyItem,
     Video,
 )
+from ainterviewer.interview_guides.types import SecurityIntervention, SecurityOverride
 from ainterviewer.types import (
     Feedback,
     InterviewEndReason,
@@ -66,6 +66,7 @@ from ..tables import (
     ProjectContentVersionTable,
     ProjectParticipantTable,
     ProjectTable,
+    RuntimeVersionTable,
     TaskTable,
     TestRunTable,
     TestSetupTable,
@@ -140,6 +141,16 @@ class InterviewRepository(BaseRepository):
             .order_by(PlatformReleaseTable.created_at.desc())
             .limit(1)
         ).scalar_one_or_none()
+
+        # The runtime version it runs on for good: the default, for now.
+        kwargs.setdefault(
+            "runtime_version",
+            self.session.execute(
+                select(RuntimeVersionTable.version).where(
+                    RuntimeVersionTable.is_default
+                )
+            ).scalar_one_or_none(),
+        )
 
         interview = InterviewTable(
             project_id=project_id,
@@ -1316,7 +1327,7 @@ class InterviewRepository(BaseRepository):
             self.session.commit()
         except IntegrityError as error:
             # Rolled back either way so the session stays usable for the
-            # status update AInterviewer makes on its way out.
+            # status update the relay makes on its way out.
             self.session.rollback()
             if is_foreign_key_violation(error):
                 raise InterviewGoneError(interview_id) from error

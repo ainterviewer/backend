@@ -12,7 +12,7 @@ import pytest
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
-from ainterviewer.interfaces import EmbeddingChunk
+from ainterviewer.embedding import EmbeddingChunk
 from ainterviewer.interview_guides import InterviewGuide, Question, QuestionSection
 from ainterviewer.types import EmbeddingKind, MessageRole
 from app.db.repositories.embedding import EmbeddingRepository, PendingEmbedding

@@ -10,8 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from pydantic import UUID4, AfterValidator, Field, field_validator, model_validator
 
-from ainterviewer.interfaces import SecurityIntervention
 from ainterviewer.interview_guides import Image, InterviewGuide, SurveyItem
+from ainterviewer.interview_guides.types import SecurityIntervention
 from ainterviewer.synthesize.interviewees import InterviewSubject
 from ainterviewer.types import (
     Feedback,

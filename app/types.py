@@ -11,9 +11,8 @@ from urllib.parse import quote, urlsplit
 from fastapi import WebSocket
 from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
 
-from ainterviewer.interfaces import SecurityOverride
 from ainterviewer.interview_guides import GuideError, LocalizedText
-from ainterviewer.interview_guides.types import SecurityAction
+from ainterviewer.interview_guides.types import SecurityAction, SecurityOverride
 from ainterviewer.types import InterviewEndReason, LanguageCode
 
 
@@ -194,6 +193,22 @@ class ExperimentAllocation(StrEnum):
 class ProjectStatus(StrEnum):
     ACTIVE = "active"
     INACTIVE = "inactive"
+
+
+class RuntimeVersionStatus(StrEnum):
+    """Where a runtime version is in its lifecycle.
+
+    A preview runs test interviews only. A gated version is a release only
+    admins move projects onto. A supported one is open to everyone, and one of
+    them is the default. A deprecated one keeps its projects but takes no new
+    ones, and a retired one runs nothing.
+    """
+
+    PREVIEW = "preview"
+    GATED = "gated"
+    SUPPORTED = "supported"
+    DEPRECATED = "deprecated"
+    RETIRED = "retired"
 
 
 class TestRunStatus(StrEnum):
