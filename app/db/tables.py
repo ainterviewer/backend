@@ -27,7 +27,6 @@ from sqlalchemy.orm import DeclarativeBase, Mapped, Session, mapped_column, rela
 from sqlalchemy.sql import func
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.interview_guides import (
     Image,
     InterviewGuide,
@@ -68,6 +67,7 @@ from ..types import (
     EmbeddingTask,
     ExperimentAllocation,
     ExternalParam,
+    InterviewConfig,
     InterviewType,
     ParticipantEmails,
     ProjectStatus,

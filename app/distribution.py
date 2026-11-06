@@ -12,10 +12,10 @@ before the rule. `with_audio` is in the versioned interview config
 """
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.settings import settings as lib_settings
 
 from .settings import app_settings
+from .types import InterviewConfig
 
 #: The key speech is reported under, beside the agents' names.
 SPEECH = "speech"

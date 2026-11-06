@@ -29,7 +29,6 @@ from ainterviewer.agents.config import (
 )
 from ainterviewer.agents.prompts.agent_prompts import ProbingAgentPrompts
 from ainterviewer.agents.security_policy import SecurityPolicy, default_security_policy
-from ainterviewer.config import InterviewConfig
 from ainterviewer.interview_guides import (
     InterviewGuide,
     LocalizedConsent,
@@ -133,6 +132,7 @@ from ...types import (
     CompletionRedirects,
     ContentPart,
     ErrorCode,
+    InterviewConfig,
     InterviewType,
     PreviewFeature,
     Scope,
@@ -680,6 +680,13 @@ async def create_interview_agents(
     revision: IfMatch,
     response: Response,
 ):
+    if not jwt.has_preview(PreviewFeature.PROBING):
+        # Probing strategies are a preview feature. Keep what is stored rather
+        # than refusing: the agents page posts every agent's config, so an
+        # editor without the flag saving a model must neither fail nor reset
+        # the strategies the owner chose.
+        stored = db.projects.get_agent_configs(project_id).probing.strategies
+        config.probing.strategies = set(stored)
     db.projects.update_agent_configs(
         project_id=project_id, agent_configs=config, revision=revision
     )
@@ -752,7 +759,6 @@ _RESPONDENT_FACING_AGENTS = frozenset(
 #: `InterviewConfig` fields only a caller with their preview feature may change.
 _PREVIEW_CONFIG_FIELDS: dict[str, PreviewFeature] = {
     "with_audio": PreviewFeature.AUDIO,
-    "probing_strategy": PreviewFeature.PROBING,
 }
 
 

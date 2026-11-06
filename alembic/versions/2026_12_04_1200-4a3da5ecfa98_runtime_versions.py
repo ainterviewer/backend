@@ -36,7 +36,7 @@ from ainterviewer.utils import now
 
 # revision identifiers, used by Alembic.
 revision: str = "4a3da5ecfa98"
-down_revision: str | None = "a3d6f19c0e42"
+down_revision: str | None = "0d7b490ef316"
 branch_labels: str | Sequence[str] | None = None
 depends_on: str | Sequence[str] | None = None
 

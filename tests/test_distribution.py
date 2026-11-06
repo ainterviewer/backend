@@ -14,7 +14,6 @@ from sqlalchemy import create_engine, event, text
 from sqlalchemy.orm import Session
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.settings import settings as lib_settings
 from app import distribution
 from app.db.cli import distributed_model_changes
@@ -27,6 +26,7 @@ from app.db.repositories.errors import (
 from app.db.tables import Base, ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.distribution import SPEECH, uses_of_test_only
+from app.types import InterviewConfig
 from tests.conftest import TEST_ONLY_MODEL
 from tests.helpers import ask_first_question
 

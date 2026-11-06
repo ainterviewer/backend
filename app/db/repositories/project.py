@@ -11,7 +11,6 @@ from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm import Session
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.exceptions import LanguageNotSupportedError
 from ainterviewer.interview_guides import (
     InterviewGuide,
@@ -49,6 +48,7 @@ from ...types import (
     ContentPart,
     ContentVersionKind,
     ExternalParam,
+    InterviewConfig,
     InterviewType,
     ParticipantEmail,
     ParticipantEmails,

@@ -8,7 +8,6 @@ from typing import Any, Literal
 from pydantic import UUID4, Field, computed_field
 
 from ainterviewer.agents.config import AgentConfigs
-from ainterviewer.config import InterviewConfig
 from ainterviewer.interview_guides import (
     InterviewGuide,
     LocalizedConsent,
@@ -19,7 +18,13 @@ from ainterviewer.interview_guides.extra import Consent, Welcome
 from ainterviewer.types import LanguageCode
 
 from ..db.versioning import BumpName
-from ..types import ContentError, ContentPart, ContentVersionKind, ParticipantEmails
+from ..types import (
+    ContentError,
+    ContentPart,
+    ContentVersionKind,
+    InterviewConfig,
+    ParticipantEmails,
+)
 from .common import PromptRequest, Schema
 
 #: The parts editors co-edit live (`app/collab/parts.py`).

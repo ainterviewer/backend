@@ -402,7 +402,6 @@ async def _run_interview(
                 interview_id=interview_id,
                 language=language,
                 guide=interview.interview_guide,
-                config=project_localization.config,
                 agent_configs=agent_configs,
                 prompt_overrides=project_localization.prompt_overrides,
                 history=history_records(interview.messages),

@@ -9,7 +9,14 @@ from typing import Annotated, Any, Literal, NotRequired, TypedDict
 from urllib.parse import quote, urlsplit
 
 from fastapi import WebSocket
-from pydantic import AfterValidator, BaseModel, BeforeValidator, Field, model_validator
+from pydantic import (
+    AfterValidator,
+    BaseModel,
+    BeforeValidator,
+    ConfigDict,
+    Field,
+    model_validator,
+)
 
 from ainterviewer.interview_guides import GuideError, LocalizedText
 from ainterviewer.interview_guides.types import SecurityAction, SecurityOverride
@@ -51,7 +58,7 @@ class PreviewFeature(StrEnum):
     REPORT = "report"
     #: Respondents answering by voice (`InterviewConfig.with_audio`).
     AUDIO = "audio"
-    #: Choosing the probing strategies (`InterviewConfig.probing_strategy`).
+    #: Choosing the probing strategies (`AgentConfigs.probing.strategies`).
     PROBING = "probing"
     #: The safety check (the security agent) in the agents setup.
     SAFETY = "safety"
@@ -216,6 +223,31 @@ class TestRunStatus(StrEnum):
     RUNNING = "running"
     COMPLETED = "completed"
     FAILED = "failed"
+
+
+class InterviewConfig(BaseModel):
+    """How a version's interview pages behave: read by the backend and the
+    frontend around the interview, and never sent to a worker.
+
+    What the engine acts on goes with the agents' settings instead, which a
+    version freezes for its runtime version: how it probes is
+    `AgentConfigs.probing.strategies`.
+    """
+
+    model_config = ConfigDict(extra="forbid")
+
+    with_consent: bool = Field(
+        True,
+        description="Whether to ask for consent before starting the interview",
+    )
+    with_welcome: bool = Field(
+        True,
+        description="Whether to show a welcome message before starting the interview",
+    )
+    with_audio: bool = Field(
+        False,
+        description="Allows the respondents to record their answers as audio messages which are transcribed before send as answers to the AInterviewer.",
+    )
 
 
 class ParticipantEmail(BaseModel):
