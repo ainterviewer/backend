@@ -4,6 +4,12 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.10.47] - 2026-11-29
+
+### Internal
+
+- (deps) Bump ainterviewer to v0.9.0
+
 ## [0.10.46] - 2026-11-28
 
 ### Bug Fixes
