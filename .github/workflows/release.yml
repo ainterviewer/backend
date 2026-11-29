@@ -29,10 +29,6 @@ jobs:
       - name: Set up Python
         run: uv python install
 
-      - run: echo "${{ secrets.AINTERVIEWER_GITHUB_TOKEN }}" | gh auth login --with-token
-      - run: gh auth setup-git
-      - run: gh auth status
-
       - name: Sync dependencies
         run: uv sync --locked --dev
 
@@ -122,8 +118,6 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
           cache-to: type=gha,mode=min
-          secrets: |
-            github_token=${{ secrets.AINTERVIEWER_GITHUB_TOKEN }}
 
   github-release:
     if: startsWith(github.ref, 'refs/tags/v')

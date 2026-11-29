@@ -37,21 +37,13 @@ WORKDIR /app
 COPY pyproject.toml uv.lock ./
 
 RUN --mount=type=cache,target=/root/.cache/uv \
-  --mount=type=secret,id=github_token \
-  TOKEN=$(cat /run/secrets/github_token) && \
-  git config --global url."https://${TOKEN}@github.com/".insteadOf "https://github.com/" && \
-  uv sync --locked --no-dev --no-install-project && \
-  git config --global --unset-all url."https://${TOKEN}@github.com/".insteadOf
+  uv sync --locked --no-dev --no-install-project
 
 # --- build: install the project itself ---
 FROM deps AS build
 COPY . /app
 RUN --mount=type=cache,target=/root/.cache/uv \
-  --mount=type=secret,id=github_token \
-  TOKEN=$(cat /run/secrets/github_token) && \
-  git config --global url."https://${TOKEN}@github.com/".insteadOf "https://github.com/" && \
-  uv sync --locked --no-dev && \
-  git config --global --unset-all url."https://${TOKEN}@github.com/".insteadOf
+  uv sync --locked --no-dev
 
 # --- runtime: final compact image ---
 FROM base AS runtime
