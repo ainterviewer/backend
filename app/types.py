@@ -56,6 +56,8 @@ class PreviewFeature(StrEnum):
     PROBING = "probing"
     #: The safety check (the security agent) in the agents setup.
     SAFETY = "safety"
+    #: Inspecting the interview guide as an interactive flow diagram.
+    INTERVIEW_FLOW = "interview_flow"
 
 
 def _known_preview_features(value: Any) -> Any:

@@ -55,6 +55,12 @@ def test_the_token_round_trips_its_features():
     ]
 
 
+@pytest.mark.parametrize("feature", list(PreviewFeature))
+def test_each_preview_feature_survives_a_token_round_trip(feature: PreviewFeature):
+    raw = create_auth_token(uuid.uuid4(), Scope.USER, [feature])
+    assert AuthToken.decode(raw).preview_features == [feature]
+
+
 @pytest.mark.parametrize(
     ("flag", "expected"), [(True, list(PreviewFeature)), (False, [])]
 )
