@@ -50,7 +50,7 @@ from ..schemas.projects import (
 )
 from ..schemas.reports import MessageReportCreate, MessageReportPublic
 from ..services import inference_warmup, interview_storage
-from ..services.audio import SpeechNotConfigured, SpeechUnavailable, synthesize
+from ..services.audio import SpeechNotConfigured, SpeechUnavailable, generate_speech
 from ..services.guide_start import StartPointError, start_guide_at
 from ..settings import app_settings
 from ..types import (
@@ -698,7 +698,7 @@ async def synthesize_speech(
         raise HTTPException(status_code=400, detail="Message has no text content")
 
     try:
-        stream = await synthesize(text, interview.language)
+        stream = await generate_speech(text, interview.language)
     except SpeechNotConfigured:
         raise HTTPException(status_code=503, detail="Text-to-speech not configured")
     except SpeechUnavailable as e:

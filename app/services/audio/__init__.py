@@ -9,7 +9,7 @@ response.
 from .errors import AudioServiceError, SpeechNotConfigured, SpeechUnavailable
 from .sinks import CHANNELS, SAMPLE_RATE, SAMPLE_WIDTH, AudioSink, LocalWavSink
 from .stt import TranscriptionSession
-from .tts import synthesize
+from .tts import generate_speech
 
 __all__ = [
     "CHANNELS",
@@ -21,5 +21,5 @@ __all__ = [
     "SpeechNotConfigured",
     "SpeechUnavailable",
     "TranscriptionSession",
-    "synthesize",
+    "generate_speech",
 ]

@@ -17,7 +17,7 @@ from ainterviewer.types import MessageRole, TestType
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import ContentRevisionError
 from app.db.tables import Base, TestSetupTable
-from app.synthesize import core
+from app.services.synthesize import core
 
 pytestmark = pytest.mark.anyio
 

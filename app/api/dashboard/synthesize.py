@@ -38,7 +38,7 @@ from ...schemas.testing import (
 )
 from ...schemas.users import DemoBudget, DemoBudgetItem
 from ...services import interview_storage
-from ...synthesize.core import (
+from ...services.synthesize.core import (
     draw_fixed_personas,
     run_synthesis_job_fixed_ai,
     run_synthesis_job_fixed_answers,

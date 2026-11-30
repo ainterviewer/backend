@@ -36,8 +36,8 @@ TTS_INSTRUCTIONS = (
 )
 
 
-async def synthesize(text: str, language: LanguageCode) -> AsyncIterator[bytes]:
-    """Synthesize `text` and return the MP3 as it is generated.
+async def generate_speech(text: str, language: LanguageCode) -> AsyncIterator[bytes]:
+    """Convert `text` to speech and return the MP3 as it is generated.
 
     Awaiting this performs the upstream request, so a misconfigured or failing
     service raises here -- before the caller has committed to a response body.
