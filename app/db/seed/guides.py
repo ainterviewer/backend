@@ -836,6 +836,27 @@ def control_flow() -> LocalizedInterviewGuide:
         conditions=[_when(skip_question, _reads(tools, _is("Chat")))],
     )
 
+    # Section 5: exactly one of four follow-ups on a required single choice.
+    priority = Question(
+        main_question="Which improvement to your tools is your highest priority?",
+        survey_item=RadioItem(options=["Speed", "Ease of use", "Cost", "Reliability"]),
+        can_skip=False,
+    )
+    priority_follow_ups = [
+        Question(
+            main_question=prompt,
+            conditions=[
+                _when(skip_question, _reads(priority, _is(option), negated=True))
+            ],
+        )
+        for option, prompt in (
+            ("Speed", "Which task would you most like to make faster?"),
+            ("Ease of use", "What would make your tools easier to use?"),
+            ("Cost", "Which tool costs would you most like to reduce?"),
+            ("Reliability", "Which failures would you most like to prevent?"),
+        )
+    ]
+
     guide = InterviewGuide(
         framing="A deliberately branch-heavy guide for testing interview control flow.",
         introduction="This is a condition-control-flow fixture. Try different answers to explore each path.",
@@ -884,6 +905,10 @@ def control_flow() -> LocalizedInterviewGuide:
                     chat_only,
                     no_chat,
                 ],
+            ),
+            QuestionSection(
+                description="Four-way mutually exclusive alternatives.",
+                questions=[priority, *priority_follow_ups],
             ),
         ],
     )
