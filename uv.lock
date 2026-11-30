@@ -64,13 +64,11 @@ wheels = [
 
 [[package]]
 name = "ainterviewer"
-version = "0.9.3"
-source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.9.3#03fea5ada11ea7e50144a84307ba75f968e53103" }
+version = "0.10.0rc2"
+source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.10.0rc2#33ba1e7682866ab30fe29d6217ebad4a9b3d33fc" }
 dependencies = [
     { name = "any-llm-sdk", extra = ["gemini"] },
     { name = "jinja2" },
-    { name = "polars" },
-    { name = "pyarrow" },
     { name = "pydantic", extra = ["email"] },
     { name = "pydantic-extra-types" },
     { name = "pydantic-settings" },
@@ -150,7 +148,7 @@ dev = [
 requires-dist = [
     { name = "adbc-driver-postgresql", specifier = ">=1.6.0" },
     { name = "adbc-driver-sqlite", marker = "extra == 'analysis'", specifier = ">=1.6.0" },
-    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.9.3" },
+    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.10.0rc2" },
     { name = "aiofiles", specifier = ">=25.1.0" },
     { name = "aiohttp", specifier = ">=3.13.5" },
     { name = "aiosmtplib", specifier = ">=4.0.1" },
