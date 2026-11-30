@@ -857,6 +857,62 @@ def control_flow() -> LocalizedInterviewGuide:
         )
     ]
 
+    # Runtime parity examples: literal text, Unicode case folding, and rules
+    # competing at the same evaluation moment versus reading their own answer.
+    match_text = Question(
+        main_question="Enter A|B, Straße, or any other text to explore exact matching.",
+        can_skip=False,
+    )
+    literal_pipe = Question(
+        main_question="You entered the literal value A|B. What does it mean to you?",
+        conditions=[_when(skip_question, _reads(match_text, _is("A|B"), negated=True))],
+    )
+    unicode_text = Question(
+        main_question="You entered Straße (or STRASSE). How would you describe that street?",
+        conditions=[
+            _when(skip_question, _reads(match_text, _is("Straße"), negated=True))
+        ],
+    )
+    other_text = Question(
+        main_question="You entered another value. Why did you choose it?",
+        conditions=[
+            _when(
+                skip_question,
+                _reads(match_text, _is("A|B", combine_next="OR"), _is("Straße")),
+            )
+        ],
+    )
+    action_choice = Question(
+        main_question="Continue to the timing example, or end this practice interview now?",
+        survey_item=RadioItem(options=["Continue", "End now"]),
+        can_skip=False,
+    )
+    competing_actions = Question(
+        main_question="All four earlier-answer rules were false. What would you like to add?",
+        probes=["Can you give an example?"],
+        max_probes_n=1,
+        conditions=[
+            _when(action, _reads(action_choice, _is("End now")))
+            for action in (
+                ConditionAction.SKIP_PROBES,
+                ConditionAction.SKIP_QUESTION,
+                ConditionAction.SKIP_SECTION,
+                ConditionAction.END_INTERVIEW,
+            )
+        ],
+    )
+    mixed_timing = Question(
+        main_question="Should we end now? This rule also reads your earlier Continue answer.",
+        survey_item=RadioItem(options=["Continue", "End now"]),
+    )
+    mixed_timing.conditions = [
+        _when(
+            ConditionAction.END_INTERVIEW,
+            _reads(action_choice, _is("Continue"), combine_next="AND"),
+            _reads(mixed_timing, _is("End now")),
+        )
+    ]
+
     guide = InterviewGuide(
         framing="A deliberately branch-heavy guide for testing interview control flow.",
         introduction="This is a condition-control-flow fixture. Try different answers to explore each path.",
@@ -909,6 +965,18 @@ def control_flow() -> LocalizedInterviewGuide:
             QuestionSection(
                 description="Four-way mutually exclusive alternatives.",
                 questions=[priority, *priority_follow_ups],
+            ),
+            QuestionSection(
+                description="Runtime matching, competing actions and evaluation timing.",
+                questions=[
+                    match_text,
+                    literal_pipe,
+                    unicode_text,
+                    other_text,
+                    action_choice,
+                    competing_actions,
+                    mixed_timing,
+                ],
             ),
         ],
     )
