@@ -340,14 +340,13 @@ class EmbeddingRepository(BaseRepository):
     """Reads and writes `EmbeddingTable`.
 
     Search is an exact brute-force scan: the candidate vectors for one project
-    and kind are read, stacked, and scored with a single matrix product. That is
-    a deliberate choice over the `sqlite-vector` ANN index, which returns a
-    *global* top-k and cannot be filtered -- there is no way to scope
-    `vector_quantize_scan` to a project, let alone to a date range or an
-    annotation. Over-fetching and filtering afterwards gives no guarantee of
-    returning k results. At this corpus size the scan costs single-digit
-    milliseconds and every SQL filter stays available; if one project ever grows
-    past roughly 50k chunks, this method is the seam to put an ANN index behind.
+    and kind are read, stacked, and scored with a single matrix product, so
+    every SQL filter applies before scoring. An ANN index such as
+    `sqlite-vector`'s ranks the whole table and filters afterwards, so a small
+    project would pay for the largest. The scan costs ~5ms at 1k chunks in
+    scope and ~245ms at 50k, most of it reading the blobs rather than scoring
+    them; caching each project's stacked matrix (backend#41) is the fix for that,
+    and `_rank` is the seam for it or for an index.
     """
 
     def __init__(self, session: Session):

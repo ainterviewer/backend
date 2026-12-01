@@ -181,10 +181,8 @@ The backend is tightly coupled with the `ainterviewer` library (sibling package 
 **Default: SQLite**
 
 - WAL mode enabled for concurrency
-- SQLiteAI vector extension loaded on every connection, though nothing calls
-  it yet (search is an exact scan; see "Embeddings")
 - Everything a connection gets lives in `app/db/sqlite/` (pragmas, the
-  `REGEXP`/`regexp_replace`/`md5` functions, the vector extension) and is
+  `REGEXP`/`regexp_replace`/`md5` functions) and is
   applied to **every** connection via `connect` event listeners, which
   `register_sqlite` installs from `app/dependencies.py`. They are
   per-connection state, so setting them anywhere else (as
@@ -345,14 +343,18 @@ structurally cannot emit chunks, and the backfill filters
 message corpus, and mixing model output into an analysis corpus would let
 generated answers surface as if a respondent had said them.
 
-**Search is an exact brute-force scan** (`EmbeddingRepository.search`), not the
-`sqlite-vector` ANN index. `vector_quantize_scan` returns a *global* top-k that
-cannot be filtered -- there is no way to scope it to a project, let alone a date
-range -- so over-fetching and filtering afterwards would give no guarantee of
-returning k results. Stored vectors are L2-normalised raw float32, so scoring is
-one matrix product and cosine is a plain dot product. At the current corpus size
-this is single-digit milliseconds with every SQL filter available; `search` is
-the seam to put an ANN index behind if one project ever passes ~50k chunks.
+**Search is an exact brute-force scan** (`EmbeddingRepository.search`), not a
+vector extension's ANN index. Stored vectors are L2-normalised raw float32 in a
+plain BLOB, so scoring is one matrix product and cosine is a plain dot product,
+with every SQL filter applied first. `sqlite-vector` was tried and removed
+unused: its `vector_quantize_scan` returns a *global* top-k, and the streaming
+variant that takes a `WHERE` still scans every project's vectors, so a small
+project pays for the largest. Measured on a synthetic 1024d corpus: 1k chunks in
+scope ~5ms, 10k ~60ms, 50k ~245ms. About 80% of that is the `SELECT` --
+sqlite3 building a row and copying a 4KB blob per chunk; table layout and page
+size barely move it -- and scoring 200k vectors already in memory is ~25ms. So
+the next step when a project grows is caching each project's stacked matrix in
+memory (backend#41), not an ANN index; `_rank` is the seam for either.
 
 **The live path is deliberately lossy.** `AInterviewer` emits chunks through
 `QueueEmbedder` into an in-memory `ChunkQueue`; `EmbeddingWorker` (started in

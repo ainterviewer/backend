@@ -55,8 +55,6 @@ def setup_db(
                 db_file.unlink()
                 typer.echo(f"Deleted {db_file}.")
 
-    # Not "any table": the vector extension adds its own on first connect, so
-    # a brand-new database is never empty by the time we look.
     if inspect(engine).has_table("user"):
         typer.echo("Database already exists, leaving it to migrations.")
         return

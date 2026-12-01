@@ -112,7 +112,6 @@ dependencies = [
     { name = "scikit-learn" },
     { name = "semver" },
     { name = "sqlalchemy" },
-    { name = "sqliteai-vector" },
     { name = "typer" },
     { name = "umap-learn" },
     { name = "uvicorn", extra = ["standard"] },
@@ -178,7 +177,6 @@ requires-dist = [
     { name = "semver", specifier = ">=3.0.4" },
     { name = "sentence-transformers", marker = "extra == 'analysis'", specifier = ">=4.1.0" },
     { name = "sqlalchemy", specifier = ">=2.1.6" },
-    { name = "sqliteai-vector", specifier = ">=0.9.52" },
     { name = "typer", specifier = ">=0.20.0" },
     { name = "ua-parser", extras = ["regex"], marker = "extra == 'analysis'", specifier = ">=1.0.1" },
     { name = "umap-learn", specifier = ">=0.6.0" },
@@ -3540,18 +3538,6 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/5a/87/cf0f0b27fb99331f376bfe6f40ff469aa043b6049443c98b5b8a0f6ef7e6/sqlite_anyio-0.2.10.tar.gz", hash = "sha256:cb243834d370cf0c4273844f1621dddc825c20476db6cd26c23e4813d52bbe0b", size = 3266, upload-time = "2026-06-23T14:02:08.303Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/6b/a5/fdb940b6a402d35e17fb218cffa12685fc0cef7042d33c5cfc5b6ba3f449/sqlite_anyio-0.2.10-py3-none-any.whl", hash = "sha256:059d9d401f455fcfb6283770fcd6b42f8366d21cf9f256ff56d20f7ec1141b8f", size = 4042, upload-time = "2026-06-23T14:02:07.294Z" },
-]
-
-[[package]]
-name = "sqliteai-vector"
-version = "1.2.0"
-source = { registry = "https://pypi.org/simple" }
-wheels = [
-    { url = "https://files.pythonhosted.org/packages/79/eb/d7920dc1a87bd044dad535476c0da4b5e1a50f32aba25b17048982e91c30/sqliteai_vector-1.2.0-py3-none-macosx_10_9_x86_64.whl", hash = "sha256:21fce900719beffbc2db7ef96df9c8c74ce6d03b15625d6d24af2cfabe346205", size = 152310, upload-time = "2026-11-01T07:34:50.986Z" },
-    { url = "https://files.pythonhosted.org/packages/9a/fc/507bfec1fa4f169bd8bc6447fbe4b7f6d8422f971ab62bfcea421028b782/sqliteai_vector-1.2.0-py3-none-macosx_11_0_arm64.whl", hash = "sha256:8671a066eb479e5e34c3deac51537e27e6ad1c029e7f2f386751437da8b71454", size = 152307, upload-time = "2026-11-01T07:34:57.399Z" },
-    { url = "https://files.pythonhosted.org/packages/eb/74/e2e2aaca8affdf21ece089ab2d4f2be008c5b1bdafed8ff5342b6b6a237f/sqliteai_vector-1.2.0-py3-none-manylinux2014_aarch64.whl", hash = "sha256:b9506c0768fda08606cfa0c52c6f0c5ef773d1b65330eb1c1c240cc9aed605e8", size = 68978, upload-time = "2026-11-01T07:34:52.326Z" },
-    { url = "https://files.pythonhosted.org/packages/97/44/8d148185a16f698221e2f38ee8a0ba7806dbaa42ffefc3876928f4baafe7/sqliteai_vector-1.2.0-py3-none-manylinux2014_x86_64.whl", hash = "sha256:32f0f05123850d834919851b4d51d8b9615c1eaa2023380c596104fbca81c883", size = 107408, upload-time = "2026-11-01T07:34:48.52Z" },
-    { url = "https://files.pythonhosted.org/packages/f1/cf/dcd3fb8be70cdadae8bb023c6348365099c25cec98445cf971edf6592bcf/sqliteai_vector-1.2.0-py3-none-win_amd64.whl", hash = "sha256:1d0e5df9b673a0508d6b17047be64a5c02513209a4d85d9f33de1f5339164bfd", size = 105712, upload-time = "2026-11-01T07:34:50.227Z" },
 ]
 
 [[package]]

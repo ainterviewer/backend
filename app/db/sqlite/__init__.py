@@ -1,4 +1,4 @@
-"""What every SQLite connection gets: pragmas, functions and extensions.
+"""What every SQLite connection gets: pragmas and functions.
 
 All of it is per-connection state, so it is applied through SQLAlchemy's
 `connect` event and has to be registered on every engine that opens the
@@ -13,7 +13,6 @@ from sqlalchemy import Engine
 from ..triggers import register_trigger_functions
 from .pragmas import register_pragmas
 from .regexp import register_regexp
-from .vector import register_vector_extension
 
 
 def register_sqlite(engine: Engine, *, enforce_foreign_keys: bool = True) -> None:
@@ -23,7 +22,6 @@ def register_sqlite(engine: Engine, *, enforce_foreign_keys: bool = True) -> Non
     """
     if engine.dialect.name != "sqlite":
         return
-    register_vector_extension(engine)
     register_pragmas(engine, enforce_foreign_keys=enforce_foreign_keys)
     register_regexp(engine)
     register_trigger_functions(engine)
