@@ -22,8 +22,10 @@ seed-dev *ARGS:
     uv run python -m app.db.cli seed-dev --yes {{ ARGS }}
     touch app/main.py
 
-[doc("Fetches the latest daily backup db from the remote AWS server.
-Pass \"migrate\" to run `alembic upgrade head` on the fetched database.
+[doc("Replaces the local database with the latest daily backup from the server.
+Goes through the platform repo's `just fetch-backup`, so needs ../platform and
+your age key (see scripts/backups/README.md there); a failed fetch leaves the
+local database as it was. Pass \"migrate\" to run `alembic upgrade head` on it.
 ENV picks which environment's backups to pull from.")]
 [group("Database")]
 fetch-db MIGRATE="" ENV="production":
@@ -33,12 +35,12 @@ fetch-db MIGRATE="" ENV="production":
       ""|migrate) ;;
       *) echo "expected 'migrate' or nothing, got '{{ MIGRATE }}'" >&2; exit 1 ;;
     esac
-    case "{{ ENV }}" in
-      production|staging) ;;
-      *) echo "ENV must be 'production' or 'staging', got '{{ ENV }}'" >&2; exit 1 ;;
-    esac
-    rm -f storage/db.sqlite*
-    scp aws-1:/var/backups/sqlite/{{ ENV }}/app-daily-latest.db storage/db.sqlite
+    mkdir -p storage
+    just -f ../platform/justfile fetch-backup "$PWD/storage/db.sqlite.fetched" {{ ENV }}
+    # The fetched file replaces the WAL sidecars too: a stale -wal would be
+    # replayed onto the new database.
+    rm -f storage/db.sqlite storage/db.sqlite-wal storage/db.sqlite-shm
+    mv storage/db.sqlite.fetched storage/db.sqlite
     if [ -n "{{ MIGRATE }}" ]; then
       uv run alembic upgrade head
     fi
@@ -50,26 +52,6 @@ fetch-db MIGRATE="" ENV="production":
     else
       echo "No two_factor_enabled column; run with 'migrate' to add it" >&2
     fi
-
-[doc("Run a backup on the remote out of band, exactly as cron does.
-WAL-safe (sqlite3 \".backup\"), so the backend keeps running.
-ENV picks which environment's database to back up.")]
-[group("Database")]
-backup-db KIND="daily" ENV="production" HOST="aws-1":
-    #!/usr/bin/env bash
-    set -euo pipefail
-    case "{{ KIND }}" in
-      daily|weekly) ;;
-      *) echo "KIND must be 'daily' or 'weekly', got '{{ KIND }}'" >&2; exit 1 ;;
-    esac
-    case "{{ ENV }}" in
-      production|staging) ;;
-      *) echo "ENV must be 'production' or 'staging', got '{{ ENV }}'" >&2; exit 1 ;;
-    esac
-    # sudo: the scripts live in root's crontab and write to root-owned
-    # /var/backups/sqlite; they export the ubuntu AWS creds themselves.
-    ssh {{ HOST }} "sudo /home/ubuntu/deploy/scripts/backups/sqlite_{{ KIND }}_backup.sh {{ ENV }}"
-    aws s3 ls s3://ainterviewer-sodas/data/backups/{{ ENV }}/{{ KIND }}/ | tail -3
 
 [doc(" ENV/VERSION pick which archived manifest to copy in (VERSION defaults to newest).
 Copy a release — versions, notes and highlights — into the local dev database.")]
