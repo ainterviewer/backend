@@ -55,8 +55,8 @@ from typing import Literal
 
 from sqlalchemy import and_, not_, or_
 
-from ..errors import AppError
-from ..types import ErrorCode
+from ...errors import AppError
+from ...types import ErrorCode
 
 __all__ = [
     "And",
@@ -766,7 +766,7 @@ def compile_condition(
 
     `regexp_match` with `flags="i"` renders as `~*` on Postgres. SQLite ignores
     the flag -- it has no regular expressions of its own -- so the `REGEXP`
-    function registered in `app.db.regexp` is the one that has to be
+    function registered in `app.db.sqlite.regexp` is the one that has to be
     case-insensitive, and is.
     """
     if isinstance(node, CodeTerm):

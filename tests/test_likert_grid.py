@@ -22,7 +22,7 @@ from ainterviewer.types import InterviewStatus, MessageRole
 from app.api.websockets.interviews.replay import replay_history
 from app.collab.guide_doc import new_doc, read_guide, roots
 from app.collab.parts import _validate_guide
-from app.db.survey_answers import AnswerRow, values_of
+from app.db.search.survey_answers import AnswerRow, values_of
 from app.db.utils import messages_to_dataframe
 from app.db.versioning import Bump, _guide_bump
 from app.schemas.interviews import InterviewSummaryPublic, MessagePublic

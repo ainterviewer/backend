@@ -10,7 +10,7 @@ Case-insensitivity lives here rather than in the pattern. SQLAlchemy's
 `regexp_match(..., flags="i")` renders as `~*` on Postgres but drops the flag
 silently on SQLite, so this side has to supply it, and does: every pattern is
 compiled `IGNORECASE`. Both halves of that promise are one call apart on
-purpose -- see `app.db.keyword_query.compile_condition`.
+purpose -- see `app.db.search.keyword_query.compile_condition`.
 
 `regexp_replace` is here for the same reason and with the same shape: Postgres
 has it, SQLite does not, and the keyword condition needs it to take the markup

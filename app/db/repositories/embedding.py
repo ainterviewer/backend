@@ -42,8 +42,8 @@ from ...schemas.embeddings import (
     TranscriptTurn,
 )
 from ...types import EmbeddingTask, InterviewType, TurnRole
-from ..code_lookup import CodeIndex
-from ..keyword_query import (
+from ..search.code_lookup import CodeIndex
+from ..search.keyword_query import (
     MARKUP_PATTERN,
     CodeTerm,
     Scope,
@@ -54,7 +54,7 @@ from ..keyword_query import (
     resolve_scope,
     without_code_terms,
 )
-from ..survey_answers import SurveyFilter, matching_interviews
+from ..search.survey_answers import SurveyFilter, matching_interviews
 from ..tables import (
     CodingTable,
     EmbeddingTable,
@@ -112,7 +112,7 @@ class EmbeddingFilters:
     #:
     #: A boolean query rather than a literal string: `dog OR cat`,
     #: `kids -school`, `(dog OR cat) AND "my neighbour"`. See
-    #: :mod:`app.db.keyword_query` for the grammar. Always case-insensitive.
+    #: :mod:`app.db.search.keyword_query` for the grammar. Always case-insensitive.
     keyword: str | None = None
     #: Which survey answers an interview's respondent must have given, or None
     #: for no survey filter.
@@ -185,7 +185,7 @@ def _prose(column):
     cannot see, because `match_spans` drops the same span before it is marked.
     Stripping here is what keeps the two answering the same question.
 
-    `regexp_replace` is Postgres's; `app.db.regexp` registers the same
+    `regexp_replace` is Postgres's; `app.db.sqlite.regexp` registers the same
     signature on SQLite, exactly as it does for `REGEXP` itself. Rendered only
     where a question-scoped term actually uses the column, so an answers-only
     search pays nothing for it.

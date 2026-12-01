@@ -32,7 +32,8 @@ from app.db.tables import (
     ProjectTable,
     UserTable,
 )
-from app.dependencies import get_db, register_trigger_functions
+from app.db.triggers import register_trigger_functions
+from app.dependencies import get_db
 from app.main import app
 from app.schemas.projects import ExperimentCreate, ExperimentProjectCreate
 from app.types import ExperimentAllocation, ProjectStatus

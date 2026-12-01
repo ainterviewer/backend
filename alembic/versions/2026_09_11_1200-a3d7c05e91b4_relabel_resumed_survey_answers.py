@@ -8,7 +8,7 @@ same frame as free text -- so the row landed as TEXT. The library now derives
 the type from the turn the answer lands on; this repairs the rows written
 before it did.
 
-The rows are found by the pairing `app.db.survey_answers` and the browse query
+The rows are found by the pairing `app.db.search.survey_answers` and the browse query
 already use: a survey item is a snapshot on the *question*, and the answer is
 the respondent message after it. A respondent turn whose preceding message is
 an interviewer turn carrying a survey item answered that item, whatever its

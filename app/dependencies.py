@@ -19,11 +19,8 @@ from ainterviewer.utils import now
 
 from .auth import AuthToken, InterviewToken, TestShareToken
 from .db.crud import InterviewDataBase
-from .db.pragmas import register_pragmas
-from .db.regexp import register_regexp
-from .db.triggers import register_trigger_functions
+from .db.sqlite import register_sqlite
 from .db.utils import is_foreign_key_violation
-from .db.vectors import register_vector_extension
 from .errors import AppError
 from .settings import app_settings
 from .types import CollaboratorRole, ErrorCode, PreviewFeature, Scope
@@ -51,12 +48,7 @@ engine = create_engine(
     max_overflow=40,
 )
 
-register_vector_extension(engine)
-register_pragmas(
-    engine, enforce_foreign_keys=app_settings.database.enforce_foreign_keys
-)
-register_regexp(engine)
-register_trigger_functions(engine)
+register_sqlite(engine, enforce_foreign_keys=app_settings.database.enforce_foreign_keys)
 
 
 def get_db() -> Generator[InterviewDataBase, None, None]:

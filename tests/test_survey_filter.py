@@ -32,9 +32,8 @@ from ainterviewer.interview_guides.survey_items import (
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, MessageRole, MessageType
 from app.api.dashboard.analysis.embeddings import _parse_survey, survey_facets
-from app.db.regexp import register_regexp
 from app.db.repositories.embedding import EmbeddingFilters, EmbeddingRepository
-from app.db.survey_answers import (
+from app.db.search.survey_answers import (
     OptionValue,
     Range,
     SurveyFilter,
@@ -43,6 +42,7 @@ from app.db.survey_answers import (
     matching_interviews,
     values_of,
 )
+from app.db.sqlite.regexp import register_regexp
 from app.db.tables import (
     Base,
     InterviewTable,

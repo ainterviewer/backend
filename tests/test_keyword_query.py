@@ -12,7 +12,7 @@ import re
 
 import pytest
 
-from app.db.keyword_query import (
+from app.db.search.keyword_query import (
     MAX_TERMS,
     And,
     CodeTerm,

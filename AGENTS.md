@@ -181,13 +181,16 @@ The backend is tightly coupled with the `ainterviewer` library (sibling package 
 **Default: SQLite**
 
 - WAL mode enabled for concurrency
-- SQLiteAI vector extension for embeddings
-- Pragmas live in `app/db/pragmas.py` and are applied to **every** connection
-  via a `connect` event listener registered in `app/dependencies.py`. They are
+- SQLiteAI vector extension loaded on every connection, though nothing calls
+  it yet (search is an exact scan; see "Embeddings")
+- Everything a connection gets lives in `app/db/sqlite/` (pragmas, the
+  `REGEXP`/`regexp_replace`/`md5` functions, the vector extension) and is
+  applied to **every** connection via `connect` event listeners, which
+  `register_sqlite` installs from `app/dependencies.py`. They are
   per-connection state, so setting them anywhere else (as
   `create_db_and_tables` used to) leaves the pooled connections that actually
-  serve requests on SQLite's defaults. Add new pragmas to `_SQLITE_PRAGMAS`,
-  never to a one-off `session.execute`.
+  serve requests on SQLite's defaults. Add new pragmas to `_SQLITE_PRAGMAS`
+  (`app/db/sqlite/pragmas.py`), never to a one-off `session.execute`.
 - **Foreign keys are enforced** (`enforce_foreign_keys`, default `true`):
   `register_pragmas` adds `foreign_keys=ON` to every connection, so the
   declared `ON DELETE CASCADE` / `SET NULL` fire and a write pointing at a

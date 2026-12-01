@@ -5,7 +5,7 @@ comma."""
 import uuid
 
 from ainterviewer.interview_guides.survey_items import CheckboxItem
-from app.db.survey_answers import AnswerRow, OptionValue, TextValue, values_of
+from app.db.search.survey_answers import AnswerRow, OptionValue, TextValue, values_of
 
 
 def _checkbox(content: str, options: list[str]) -> AnswerRow:

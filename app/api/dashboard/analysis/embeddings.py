@@ -14,8 +14,6 @@ from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.survey_items import CheckboxItem
 from ainterviewer.types import EmbeddingKind
 
-from ....db.code_lookup import CodeIndex, resolve_all
-from ....db.keyword_query import MARKUP_PATTERN, Scope, parse
 from ....db.repositories.embedding import (
     DEFAULT_BROWSE_GROUPING,
     DEFAULT_BROWSE_ORDER,
@@ -26,7 +24,9 @@ from ....db.repositories.embedding import (
     EmbeddingFilters,
 )
 from ....db.repositories.project import render_default_guide
-from ....db.survey_answers import (
+from ....db.search.code_lookup import CodeIndex, resolve_all
+from ....db.search.keyword_query import MARKUP_PATTERN, Scope, parse
+from ....db.search.survey_answers import (
     CATEGORICAL_TYPES,
     NUMERIC_TYPES,
     TEMPORAL_TYPES,

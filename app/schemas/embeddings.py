@@ -12,7 +12,7 @@ from pydantic import UUID4, Field, model_validator
 from ainterviewer.interview_guides import Image, SurveyItem
 from ainterviewer.types import EmbeddingKind, InterviewStatus, LanguageCode
 
-from ..db.keyword_query import Scope
+from ..db.search.keyword_query import Scope
 from ..types import GroupKind, InterviewType, Projection, TurnRole
 from .common import LanguageFilter, OffsetParams, Schema
 
@@ -723,7 +723,7 @@ class EmbeddingFilterParams(Schema):
     under `coded_mine=none` it could not match by construction.
 
     It is a boolean expression rather than a string to look for: `dog OR cat`,
-    `kids -school`, `(dog OR cat) AND "my neighbour"`. `app.db.keyword_query`
+    `kids -school`, `(dog OR cat) AND "my neighbour"`. `app.db.search.keyword_query`
     has the grammar. Matching is case-insensitive and by word, with `*` to open
     an edge (`kat*`) and quotes for a phrase. A query that will not parse is a
     422 saying what is wrong and where, rather than a search for something other

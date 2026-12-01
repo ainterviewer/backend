@@ -20,13 +20,13 @@ from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.interview_guides.survey_items import NumberItem
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, MessageRole, MessageType
-from app.db.keyword_query import KeywordQueryError
-from app.db.regexp import register_regexp
 from app.db.repositories.embedding import (
     EmbeddingFilters,
     EmbeddingRepository,
     encode_vector,
 )
+from app.db.search.keyword_query import KeywordQueryError
+from app.db.sqlite.regexp import register_regexp
 from app.db.tables import (
     Base,
     CodeTable,

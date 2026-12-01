@@ -15,8 +15,8 @@ import pytest
 from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
-from app.db.code_lookup import CodeIndex, resolve_all
-from app.db.keyword_query import And, CodeTerm, KeywordQueryError, Node, parse
+from app.db.search.code_lookup import CodeIndex, resolve_all
+from app.db.search.keyword_query import And, CodeTerm, KeywordQueryError, Node, parse
 from app.db.tables import Base, CodeTable, ProjectFolderTable, ProjectTable
 from app.types import CodeKind
 
