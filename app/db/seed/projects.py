@@ -35,7 +35,7 @@ from app.db.tables import ParticipantTable, ProjectParticipantTable
 from app.schemas.participants import ParticipantCreate
 from app.schemas.projects import ExperimentCreate, ExperimentProjectCreate
 from app.schemas.testing import TestRunCreate, TestSetupCreate
-from app.services import project_storage
+from app.storage import projects as project_storage
 from app.types import (
     CompletionRedirects,
     ExperimentAllocation,

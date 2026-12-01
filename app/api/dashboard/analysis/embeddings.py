@@ -49,17 +49,6 @@ from ....dependencies import (
     ScopeChecker,
     require_preview,
 )
-from ....embed.backfill import pending_chunks
-from ....embed.client import EmbeddingUnavailable, embedding_client
-from ....embed.clustering import (
-    DEFAULT_MIN_CLUSTER_SIZE,
-    DEFAULT_MIN_DIST,
-    DEFAULT_N_NEIGHBORS,
-    GroupAxis,
-    cluster_vectors,
-)
-from ....embed.queue import chunk_queue
-from ....embed.templates import QueryTask
 from ....schemas.embeddings import (
     CodeFacet,
     CodeFacets,
@@ -81,6 +70,17 @@ from ....schemas.embeddings import (
     SurveyFacets,
     SurveyFacetValue,
 )
+from ....services.embeddings.backfill import pending_chunks
+from ....services.embeddings.client import EmbeddingUnavailable, embedding_client
+from ....services.embeddings.clustering import (
+    DEFAULT_MIN_CLUSTER_SIZE,
+    DEFAULT_MIN_DIST,
+    DEFAULT_N_NEIGHBORS,
+    GroupAxis,
+    cluster_vectors,
+)
+from ....services.embeddings.queue import chunk_queue
+from ....services.embeddings.templates import QueryTask
 from ....settings import app_settings
 from ....types import GroupKind, PreviewFeature, Projection
 from ....types import Scope as TokenScope

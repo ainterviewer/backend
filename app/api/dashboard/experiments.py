@@ -8,7 +8,7 @@ from sqlalchemy.exc import NoResultFound
 from ...auth import AuthToken
 from ...dependencies import DBSession, UserToken
 from ...schemas.projects import ExperimentCreate, ExperimentPublic, ExperimentUpdate
-from ...services import experiment_storage
+from ...storage import experiments as experiment_storage
 from ...types import CollaboratorRole, Scope
 from ...utils import generate_qr_img
 from ..files import file_response

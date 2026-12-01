@@ -46,7 +46,6 @@ from ...schemas.participants import (
     SendParticipantEmailRequest,
     SendParticipantEmailResponse,
 )
-from ...services import project_storage
 from ...services.email.mail import send_email
 from ...services.email.participant_template import (
     TemplateSyntaxError,
@@ -57,6 +56,7 @@ from ...services.email.participant_template import (
     validate_participant_email_template,
 )
 from ...settings import app_settings
+from ...storage import projects as project_storage
 from ...types import ContentPart, PreviewFeature
 from ..errors import STALE_REVISION
 from ..files import checked_language, content_disposition, file_response, safe_filename

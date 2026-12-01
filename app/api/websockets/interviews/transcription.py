@@ -8,12 +8,12 @@ from uvicorn.config import logger
 from ainterviewer.types import LanguageCode, MessageRole
 
 from ....dependencies import DBSession
-from ....services import interview_storage
 from ....services.audio import (
     AudioServiceError,
     LocalWavSink,
     TranscriptionSession,
 )
+from ....storage import interviews as interview_storage
 from ..auth import authenticate_or_close
 
 router = APIRouter(prefix="/ws", tags=["interviews"])

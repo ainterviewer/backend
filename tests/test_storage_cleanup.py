@@ -29,7 +29,7 @@ from app.db.tables import (
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
-from app.services.storage_cleanup import orphaned_storage
+from app.storage.cleanup import orphaned_storage
 from app.types import CollaboratorRole, InterviewType, Scope
 from tests.helpers import ask_first_question
 

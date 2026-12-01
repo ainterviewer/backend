@@ -23,7 +23,7 @@ from app.db.tables import Base, CollaboratorTable, ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
-from app.services import project_storage
+from app.storage import projects as project_storage
 from app.types import CollaboratorRole, Scope
 from tests.helpers import ask_first_question
 

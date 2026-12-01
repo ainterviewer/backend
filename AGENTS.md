@@ -250,10 +250,10 @@ recordings and uploaded images), `storage/experiments/<id>/`.
 - **The library owns the roots, the backend the directories in them.** The
   library's `ProjectStorage` / `InterviewStorage` / `ExperimentStorage` say
   where each root is and nothing more: the library reads and writes no
-  media. Every directory is a function in `app/services/project_storage.py`,
-  `interview_storage.py` or `experiment_storage.py`, imported as the module
-  (`project_storage.qr_code_path(project_id)`), so adding one needs no
-  library release.
+  media. Every directory is a function in `app/storage/projects.py`,
+  `app/storage/interviews.py` or `app/storage/experiments.py`,
+  imported as the module (`project_storage.qr_code_path(project_id)`), so
+  adding one needs no library release.
 - **Media goes to the browser by name.** A guide image is only ever its
   name (`Image` has no `data`): it leaves the interview loop as that, and the browser loads it from
   `GET /interview/images/{name}` (respondents, by their `interview_token`
@@ -266,7 +266,7 @@ recordings and uploaded images), `storage/experiments/<id>/`.
 - **A delete removes its rows' files.** Nothing cascades to the disk, so a
   route gathers the ids of what the delete takes with it *before* the rows go,
   and removes their directories once the delete has committed --
-  `StorageToDelete` (`app/services/storage_cleanup.py`) for projects, folders
+  `StorageToDelete` (`app/storage/cleanup.py`) for projects, folders
   and accounts, `interview_storage.delete_interview_storage` with the ids the
   repository says it deleted for interviews (not the ids the client sent).
   Any new route that deletes a project, interview or experiment must do the
@@ -295,7 +295,7 @@ changes nothing about how interviews run.
 side only -- its card specifies `"Instruct: {task_description}\nQuery: {query}"`
 for queries and encodes passages with no prefix at all. So a passage is embedded
 once, task-free, and the downstream task lives entirely in how the *query* is
-templated (`app/embed/templates.py`). `EmbeddingTable.task` exists so a
+templated (`app/services/embeddings/templates.py`). `EmbeddingTable.task` exists so a
 symmetric-task variant (clustering, STS) could be added as a second vector per
 chunk without a migration, but only `DOCUMENT` is ever written. Do not
 reintroduce a per-task fan-out on the document side; it multiplies storage and
@@ -315,7 +315,7 @@ inference for no measurable gain against this model.
 
 *Assembly* lives in the library because both producers need it and one of them
 is inside the library: the interview loop emitting chunks live, and
-`app/embed/backfill.py` re-deriving them from stored messages through
+`app/services/embeddings/backfill.py` re-deriving them from stored messages through
 `InterviewHistory.process_history`. Two implementations would drift, and
 `content_hash` -- which is what stops the backfill re-embedding everything on
 every run -- is only stable if the rendered text is byte-identical between them.
@@ -373,9 +373,9 @@ corpus that lags behind its interviews reads as configuration, not a fault.
 Two ways to run it, for two different situations:
 
 ```bash
-uv run python -m app.embed.cli status              # reachability + vector counts
-uv run python -m app.embed.cli backfill --dry-run  # count chunks, call nothing
-uv run python -m app.embed.cli backfill            # embed inline, blocking
+uv run python -m app.services.embeddings.cli status              # reachability + vector counts
+uv run python -m app.services.embeddings.cli backfill --dry-run  # count chunks, call nothing
+uv run python -m app.services.embeddings.cli backfill            # embed inline, blocking
 ```
 
 `POST /projects/{id}/analysis/embeddings/backfill` is the in-app equivalent, but
@@ -427,7 +427,7 @@ only checks the shape -- "DK" is Denmark's country code, passes, and matches
 nothing, which reads as "no Danish data" rather than as a typo. A malformed code
 used to reach the column type and surface as a `StatementError` 500.
 
-**Clustering** is `GET …/embeddings/clusters` (`app/embed/clustering.py`):
+**Clustering** is `GET …/embeddings/clusters` (`app/services/embeddings/clustering.py`):
 HDBSCAN in a reduced space, with the scatter taken from the first two dimensions
 of that *same* space rather than a separate fit, so the picture is always a
 sub-projection of where the clusters were found. HDBSCAN rather than k-means
@@ -509,7 +509,7 @@ has to: a QA-pair chunk spans several messages and carries no `message_id`, so
 there is nothing a client could resolve it to, and a truncated preview cuts the
 average pair mid-sentence. Search hits also carry their interview's timestamp,
 status, type and participant, so a result list costs one request rather than one
-per row. `uv run python -m app.embed.cli rehydrate-text` fills the column in for
+per row. `uv run python -m app.services.embeddings.cli rehydrate-text` fills the column in for
 rows stored before it existed, matching on content hash so no vector is
 recomputed and no text can land beside a vector made from something else.
 

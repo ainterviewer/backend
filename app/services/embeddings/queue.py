@@ -4,7 +4,7 @@ Deliberately lossy. `QueueEmbedder.embed_chunk` sits on the interview's
 critical path, so it never blocks and never raises: if the queue is full --
 the embedding server is down, or slower than interviews are producing text --
 the chunk is dropped and counted. Nothing is lost permanently, because
-`app/embed/backfill.py` re-derives every chunk from the stored messages; a drop
+`app/services/embeddings/backfill.py` re-derives every chunk from the stored messages; a drop
 costs freshness, not data. Blocking here would cost a respondent their session.
 """
 

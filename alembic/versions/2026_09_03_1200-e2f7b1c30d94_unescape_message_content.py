@@ -27,7 +27,7 @@ when its `content_hash` or `format_version` changes, and repairing the source
 text changes neither for a chunk that was already embedded from the escaped
 string. Run the backfill after upgrading:
 
-    uv run python -m app.embed.cli backfill
+    uv run python -m app.services.embeddings.cli backfill
 
 Irreversible: the downgrade cannot tell repaired text from text that always
 contained those characters, and re-escaping would corrupt the latter.

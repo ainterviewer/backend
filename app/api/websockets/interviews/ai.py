@@ -43,10 +43,10 @@ from ....db.crud import InterviewDataBase
 from ....db.repositories.errors import InterviewGoneError, NotPublishedError
 from ....db.repositories.project import ContentSource
 from ....dependencies import DBSession
-from ....embed.client import embedding_client
-from ....embed.queue import QueueEmbedder, chunk_queue
 from ....schemas.interviews import WaitingFrame
 from ....services import inference_warmup
+from ....services.embeddings.client import embedding_client
+from ....services.embeddings.queue import QueueEmbedder, chunk_queue
 from ..auth import authenticate_or_close
 from ..handler import WebsocketMessageHandler
 from ..manager import session_manager

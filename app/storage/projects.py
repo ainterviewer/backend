@@ -20,7 +20,7 @@ from pydantic import UUID4
 from ainterviewer.constants import LANGUAGE_CODES
 from ainterviewer.settings import settings as lib_settings
 
-from .storage import remove_entity_dirs
+from ._common import remove_entity_dirs
 
 logger = logging.getLogger(__name__)
 

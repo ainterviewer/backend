@@ -9,7 +9,7 @@ from uuid import UUID
 import numpy as np
 import pytest
 
-from app.embed.clustering import (
+from app.services.embeddings.clustering import (
     GroupAxis,
     center_by_groups,
     cluster_vectors,

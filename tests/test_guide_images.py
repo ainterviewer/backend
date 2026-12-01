@@ -28,7 +28,7 @@ from app.db.tables import (
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
-from app.services import project_storage
+from app.storage import projects as project_storage
 from app.types import CollaboratorRole, InterviewType, Scope
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16

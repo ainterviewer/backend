@@ -28,7 +28,7 @@ from sqlalchemy.orm import Session
 from ainterviewer.settings import settings as lib_settings
 
 from ..db.tables import ExperimentTable, InterviewTable, ProjectTable
-from . import experiment_storage, interview_storage, project_storage
+from . import experiments, interviews, projects
 
 if TYPE_CHECKING:
     from ..db.crud import InterviewDataBase
@@ -65,9 +65,9 @@ class StorageToDelete:
     def remove(self) -> None:
         """Remove the files. Call it after the delete has committed: a
         delete that fails must not have taken the files with it."""
-        interview_storage.delete_interview_storage(self.interview_ids)
-        project_storage.delete_project_storage(self.project_ids)
-        experiment_storage.delete_experiment_storage(self.experiment_ids)
+        interviews.delete_interview_storage(self.interview_ids)
+        projects.delete_project_storage(self.project_ids)
+        experiments.delete_experiment_storage(self.experiment_ids)
 
 
 def orphaned_storage(session: Session) -> StorageToDelete:

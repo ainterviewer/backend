@@ -37,13 +37,13 @@ from ...schemas.testing import (
     UpdateFixedPersonasRequest,
 )
 from ...schemas.users import DemoBudget, DemoBudgetItem
-from ...services import interview_storage
 from ...services.synthesize.core import (
     draw_fixed_personas,
     run_synthesis_job_fixed_ai,
     run_synthesis_job_fixed_answers,
     run_synthesis_job_shuffled_ai,
 )
+from ...storage import interviews as interview_storage
 from ...types import Scope, TestRunStatus
 from ..errors import STALE_REVISION
 from ..websockets.manager import session_manager

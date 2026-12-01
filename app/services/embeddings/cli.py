@@ -5,9 +5,9 @@ import typer
 from sqlalchemy.orm import Session
 from typer import Typer
 
-from ..db.crud import InterviewDataBase
-from ..dependencies import engine
-from ..settings import app_settings
+from ...db.crud import InterviewDataBase
+from ...dependencies import engine
+from ...settings import app_settings
 from .backfill import backfill as run_backfill
 from .backfill import rehydrate_text as run_rehydrate_text
 from .client import EmbeddingClient

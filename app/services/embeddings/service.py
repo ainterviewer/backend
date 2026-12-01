@@ -2,9 +2,9 @@
 
 from ainterviewer.interfaces import EmbeddingChunk
 
-from ..db.crud import InterviewDataBase
-from ..db.repositories.embedding import PendingEmbedding
-from ..types import EmbeddingTask
+from ...db.crud import InterviewDataBase
+from ...db.repositories.embedding import PendingEmbedding
+from ...types import EmbeddingTask
 from .client import EmbeddingClient
 
 

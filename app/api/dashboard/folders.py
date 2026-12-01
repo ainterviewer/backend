@@ -28,10 +28,10 @@ from ...schemas.projects import (
     ProjectCreateResponse,
 )
 from ...schemas.users import UserPublic
-from ...services import project_storage
 from ...services.email.mail import email_templates, send_email
-from ...services.storage_cleanup import StorageToDelete
 from ...settings import app_settings
+from ...storage import projects as project_storage
+from ...storage.cleanup import StorageToDelete
 from ...types import CollaboratorRole, Scope
 from ...utils import generate_qr_img
 from ..auth import EmailSendError

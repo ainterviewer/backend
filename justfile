@@ -86,13 +86,13 @@ seed-release ENV="prod" VERSION="":
 # Embedding server reachability and stored vector counts.
 [group("Embeddings")]
 embed-status:
-    uv run python -m app.embed.cli status
+    uv run python -m app.services.embeddings.cli status
 
 # Embed every chunk that has no current vector. Idempotent; safe to re-run.
 # Pass --dry-run to count chunks without calling the model.
 [group("Embeddings")]
 embed-backfill *ARGS:
-    uv run python -m app.embed.cli backfill {{ ARGS }}
+    uv run python -m app.services.embeddings.cli backfill {{ ARGS }}
 
 [group("Release & Publish")]
 bump TYPE: confirm-clean && publish

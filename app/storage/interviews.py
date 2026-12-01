@@ -16,7 +16,7 @@ from uuid import UUID
 
 from ainterviewer.settings import settings as lib_settings
 
-from .storage import remove_entity_dirs
+from ._common import remove_entity_dirs
 
 
 def _interview_dir(interview_id: UUID, name: str) -> Path:

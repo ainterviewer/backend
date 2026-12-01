@@ -44,8 +44,8 @@ from ..schemas.users import (
     VerifyLoginCodeRequest,
 )
 from ..services.email.mail import email_templates, send_email
-from ..services.storage_cleanup import StorageToDelete
 from ..settings import app_settings
+from ..storage.cleanup import StorageToDelete
 from ..types import ErrorCode, VerificationPurpose
 from ..utils import as_aware
 from .websockets.manager import session_manager

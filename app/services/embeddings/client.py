@@ -10,7 +10,7 @@ import time
 
 import httpx
 
-from ..settings import EmbeddingSettings, app_settings
+from ...settings import EmbeddingSettings, app_settings
 from .templates import QueryTask, build_query
 
 logger = logging.getLogger(__name__)

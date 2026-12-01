@@ -83,7 +83,7 @@ import numpy as np
 from sklearn.cluster import HDBSCAN
 from sklearn.decomposition import PCA
 
-from ..types import Projection
+from ...types import Projection
 
 logger = logging.getLogger(__name__)
 

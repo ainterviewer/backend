@@ -399,7 +399,7 @@ def sweep_storage(dry_run: bool = False):
     includes respondents' voice recordings, so run it once after deploying.
     Safe to re-run, and to run while the app serves requests.
     """
-    from ..services.storage_cleanup import orphaned_storage
+    from ..storage.cleanup import orphaned_storage
 
     prefix = "[DRY-RUN] " if dry_run else ""
     with Session(engine) as session:

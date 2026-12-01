@@ -9,8 +9,8 @@ from ...schemas.users import (
     UserAdminPublic,
     UserAdminUpdate,
 )
-from ...services.storage_cleanup import StorageToDelete
 from ...settings import app_settings
+from ...storage.cleanup import StorageToDelete
 from ..dashboard.synthesize import get_demo_budget
 from ..websockets.manager import session_manager
 

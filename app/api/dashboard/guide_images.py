@@ -30,7 +30,7 @@ from sqlalchemy.exc import NoResultFound
 from ainterviewer.interview_guides import InterviewGuide
 
 from ...dependencies import DBSession, InterviewCredential, ProjectViewer
-from ...services import project_storage
+from ...storage import projects as project_storage
 from ..files import file_response, safe_filename
 
 router = APIRouter()

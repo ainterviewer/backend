@@ -37,7 +37,7 @@ from ...dependencies import (
     RespondentContent,
 )
 from ...schemas.content import ConsentAttachmentPublic
-from ...services import project_storage
+from ...storage import projects as project_storage
 from ..files import checked_language, content_disposition, file_response, safe_filename
 
 router = APIRouter(tags=["projects"])

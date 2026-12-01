@@ -49,10 +49,11 @@ from ..schemas.projects import (
     ValidateExternalParamsRequest,
 )
 from ..schemas.reports import MessageReportCreate, MessageReportPublic
-from ..services import inference_warmup, interview_storage
+from ..services import inference_warmup
 from ..services.audio import SpeechNotConfigured, SpeechUnavailable, generate_speech
 from ..services.guide_start import StartPointError, start_guide_at
 from ..settings import app_settings
+from ..storage import interviews as interview_storage
 from ..types import (
     CollaboratorRole,
     ContentVersionKind,

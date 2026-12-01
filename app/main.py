@@ -18,8 +18,8 @@ from .api import main as api
 from .api.websockets import main as websockets
 from .db.crud import InterviewDataBase
 from .dependencies import engine
-from .embed.worker import embedding_worker
 from .errors import add_error_handlers
+from .services.embeddings.worker import embedding_worker
 from .settings import app_secrets, app_settings
 
 # =========== #

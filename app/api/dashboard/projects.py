@@ -112,14 +112,15 @@ from ...schemas.projects import (
     ProjectStatusChangeRequest,
     ProjectTitleUpdateRequest,
 )
-from ...services import interview_storage, project_storage
 from ...services.exports.transcripts import (
     MEDIA_TYPES,
     InterviewExport,
     export_interviews,
 )
-from ...services.storage_cleanup import StorageToDelete
 from ...settings import app_settings
+from ...storage import interviews as interview_storage
+from ...storage import projects as project_storage
+from ...storage.cleanup import StorageToDelete
 from ...types import (
     CollaboratorRole,
     CompletionRedirects,
