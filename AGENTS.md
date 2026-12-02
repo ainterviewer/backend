@@ -803,20 +803,37 @@ The public language lists use `ProjectLanguage` (`app/schemas/projects.py`), whi
 stays free of the flag: it comes straight out of the shared `LANGUAGES`
 constant and knows nothing about projects.
 
-### Answers belong to questions, not positions
+### Rows belong to questions, not positions
 
-A message's `section` / `main_question` is a place in **its own interview's
-copy** of the guide (`interview.interview_guide`), which a shuffle reorders
-and an edit between versions moves. Grouping answers by it puts one
-question's answers under another's card. Which question it was is the id at
-that place in the copy (`question_id_at`, `app/db/search/survey_answers.py`),
-and `guide_places` says where that question stands in the current guide --
-after the guide's sections, if it is no longer in it. `answer_rows` returns
-rows placed that way, so the explore view's survey filter and facets, the
-report and the survey responses export all mean the current guide by a
-coordinate. Read answers through it, or place them the same way; never key
-them by the raw message coordinate. Copies from before content versions got
-the project's ids by revision `f0d3732761e4`.
+A message's or chunk's `section` / `main_question` is a place in **its own
+interview's copy** of the guide (`interview.interview_guide`), which a shuffle
+reorders and an edit between versions moves. Comparing rows of different
+interviews by it -- filtering, grouping, labelling them against the current
+guide -- mixes questions up. Compare them by `section_id` / `question_id`
+instead, on `message` and `embedding`: the ids at that place in that copy.
+
+- **The interview names them.** The library passes the ids of the question
+  it asked to `insert_message` (`PersistenceProtocol`; it reads them with
+  `InterviewGuide.ids_at`), and `EmbeddingRepository.store` copies a chunk's
+  from its interview's messages at the chunk's place. Don't work them out
+  anywhere else, and a test that writes rows directly sets them the same way
+  (`ids_at`). Revision `b160338eee25` added them and filled them in from each
+  interview's guide; `f0d3732761e4` first gave copies from before content
+  versions the project's ids.
+- **Positions on the wire mean the current guide.** The dashboard builds its
+  filters from the guide and labels cards from it, so a position going either
+  way is a place in the current guide. `Places` (`app/db/search/places.py`,
+  `project_places`, `EmbeddingRepository.places`) translates: the question
+  filters select by `question_ids(...)` of the places asked for, and every
+  position sent back is `place(...)`d -- `EmbeddingSearchHit.from_hit` and
+  `turns_for` take `places` as a required argument so none goes out raw. A
+  question the guide no longer has sits in one more section after its last
+  (`NO_LONGER_IN_THE_GUIDE`), numbered project-wide, so it never takes a
+  current question's place.
+- `answer_rows` returns placed rows; the report, the survey filter and facets,
+  the clustering axes and the survey responses export all build on these.
+  Keep a row's own position for anything *within* one interview (pairing a
+  question with its answer, grouping a chunk's turns): there it is consistent.
 
 ### Content versions: draft, published, revision
 

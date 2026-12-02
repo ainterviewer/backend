@@ -26,6 +26,7 @@ from ....db.repositories.embedding import (
 from ....db.repositories.project import render_default_guide
 from ....db.search.code_lookup import CodeIndex, resolve_all
 from ....db.search.keyword_query import MARKUP_PATTERN, Scope, parse
+from ....db.search.places import NO_LONGER_IN_THE_GUIDE, removed_section
 from ....db.search.survey_answers import (
     CATEGORICAL_TYPES,
     NUMERIC_TYPES,
@@ -359,10 +360,12 @@ async def search_embeddings(
         # i.e. the model changed and the corpus has not been re-embedded.
         raise HTTPException(409, detail=str(error))
 
+    places = db.embeddings.places(project_id)
     turns = db.embeddings.turns_for(
         [hit.embedding for hit in result.hits],
         filters,
         whole_interviews=whole_interviews,
+        places=places,
     )
     numbers = db.embeddings.interview_numbers(project_id)
 
@@ -380,6 +383,7 @@ async def search_embeddings(
                 hit.score,
                 turns.get(hit.embedding.id),
                 numbers.get(hit.embedding.interview_id),
+                places=places,
             )
             for hit in result.hits
         ],
@@ -449,8 +453,9 @@ async def browse_embeddings(
         group_by=group_by,
     )
 
+    places = db.embeddings.places(project_id)
     turns = db.embeddings.turns_for(
-        result.units, filters, whole_interviews=whole_interviews
+        result.units, filters, whole_interviews=whole_interviews, places=places
     )
     numbers = db.embeddings.interview_numbers(project_id)
 
@@ -461,7 +466,11 @@ async def browse_embeddings(
         offset=page.offset,
         items=[
             EmbeddingSearchHit.from_hit(
-                unit, None, turns.get(unit.id), numbers.get(unit.interview_id)
+                unit,
+                None,
+                turns.get(unit.id),
+                numbers.get(unit.interview_id),
+                places=places,
             )
             for unit in result.units
         ],
@@ -940,10 +949,12 @@ async def find_embeddings_like_code(
     except ValueError as error:
         raise HTTPException(409, detail=str(error))
 
+    places = db.embeddings.places(project_id)
     turns = db.embeddings.turns_for(
         [hit.embedding for hit in result.hits],
         filters,
         whole_interviews=whole_interviews,
+        places=places,
     )
     numbers = db.embeddings.interview_numbers(project_id)
 
@@ -960,6 +971,7 @@ async def find_embeddings_like_code(
                 hit.score,
                 turns.get(hit.embedding.id),
                 numbers.get(hit.embedding.interview_id),
+                places=places,
             )
             for hit in result.hits
         ],
@@ -1005,16 +1017,22 @@ async def find_similar_embeddings(
         # not be reachable through it.
         raise HTTPException(404, detail="Embedding not found")
 
+    places = db.embeddings.places(project_id)
     turns = db.embeddings.turns_for(
         [source, *(hit.embedding for hit in result.hits)],
         filters,
         whole_interviews=whole_interviews,
+        places=places,
     )
     numbers = db.embeddings.interview_numbers(project_id)
 
     return EmbeddingSimilarResponse(
         source=EmbeddingSearchHit.from_hit(
-            source, 1.0, turns.get(source.id), numbers.get(source.interview_id)
+            source,
+            1.0,
+            turns.get(source.id),
+            numbers.get(source.interview_id),
+            places=places,
         ),
         candidates=result.scored,
         total=result.total,
@@ -1026,6 +1044,7 @@ async def find_similar_embeddings(
                 hit.score,
                 turns.get(hit.embedding.id),
                 numbers.get(hit.embedding.interview_id),
+                places=places,
             )
             for hit in result.hits
         ],
@@ -1060,15 +1079,10 @@ def _point_groups(
     Sized from the points rather than from the guide: a question nobody
     answered is not a colour on this map, and an empty legend row would be one.
     The wording comes from the project's default localization, which is the
-    current draft -- interviews ran against per-interview snapshots, so a
-    question the draft has since dropped keeps its number and loses only its
-    text.
-
-    The indices on a chunk are positions in the order the respondent was
-    actually asked, which for a shuffled section is not the guide's authored
-    order; pairing them with the draft is therefore "the Nth question of
-    section M" rather than a specific authored question. The same
-    approximation the report and monitoring pages make.
+    current draft. The points' positions are already places in it (by question
+    id; see `ChunkCoordinates`), so a group is one question for every
+    interview; a question the draft has since dropped sits in a section after
+    its last and keeps only its number.
     """
     question_sizes: dict[tuple[int, int], int] = {}
     section_sizes: dict[int, int] = {}
@@ -1104,6 +1118,7 @@ def _point_groups(
     section_text: dict[int, str] = {}
     question_text: dict[tuple[int, int], str] = {}
     if guide is not None:
+        section_text[removed_section(guide)] = NO_LONGER_IN_THE_GUIDE
         for section_idx, section in enumerate(guide.question_sections):
             if section.description:
                 section_text[section_idx] = section.description
@@ -1256,7 +1271,10 @@ async def cluster_embeddings(
     }
     representatives = db.embeddings.hydrate(list(wanted))
     previews = db.embeddings.previews(ids, PREVIEW_CHARS)
-    turns = db.embeddings.turns_for(list(representatives.values()), filters)
+    places = db.embeddings.places(project_id)
+    turns = db.embeddings.turns_for(
+        list(representatives.values()), filters, places=places
+    )
     numbers = db.embeddings.interview_numbers(project_id)
 
     # What every plotted point is, beyond where clustering put it -- so the
@@ -1286,6 +1304,7 @@ async def cluster_embeddings(
                         1.0,
                         turns.get(embedding_id),
                         numbers.get(representatives[embedding_id].interview_id),
+                        places=places,
                     )
                     for embedding_id in cluster.representatives
                     if embedding_id in representatives

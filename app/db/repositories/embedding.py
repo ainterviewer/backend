@@ -54,6 +54,7 @@ from ..search.keyword_query import (
     resolve_scope,
     without_code_terms,
 )
+from ..search.places import Places, project_places
 from ..search.survey_answers import (
     SurveyFilter,
     matching_interviews,
@@ -96,9 +97,12 @@ class EmbeddingFilters:
     created_after: datetime | None = None
     created_before: datetime | None = None
     include_synthetic: bool = False
-    #: Restrict to these places in the interview guide, as ``(section,
-    #: main_question)`` pairs -- the same coordinates :class:`ChunkCoordinates`
-    #: groups by, and the same pairs the annotate view filters messages with.
+    #: Restrict to these questions, named by their place in the project's
+    #: current guide as ``(section, main_question)`` pairs -- the places the
+    #: page builds its list from, and the ones :class:`ChunkCoordinates`
+    #: and every position sent back are placed in. Rows are matched by
+    #: question id, not by their own position, which is a place in their
+    #: interview's copy of the guide (`app/db/search/places.py`).
     #:
     #: A section is selected by listing every one of its questions rather than
     #: by a separate section filter: the caller already holds the guide and so
@@ -252,6 +256,9 @@ class BrowseUnit:
     text: str | None
     interview: Any
     embedded: bool
+    #: Which guide section and question the unit is, as on a table row.
+    section_id: UUID | None = None
+    question_id: UUID | None = None
 
 
 #: How a browse is ordered. Not offered for the ranked endpoints, where the
@@ -301,7 +308,8 @@ class BrowsePage:
 
 @dataclass(frozen=True)
 class ChunkCoordinates:
-    """Where a chunk sits in the interview guide, and what language it is in.
+    """Where a chunk sits in the project's current guide (placed by its
+    question's id, see `app/db/search/places.py`), and what language it is in.
 
     Everything about a chunk that clustering can group by without reading its
     text. Carried alongside the vectors because a cluster only means something
@@ -363,6 +371,10 @@ class EmbeddingRepository(BaseRepository):
         # The project's codebook, read once if a `code:` term needs it and not
         # at all otherwise. Same lifetime and same reasoning as the cache above.
         self._code_index: dict[UUID, CodeIndex] = {}
+        # Where the project's questions stand in its current guide, read once
+        # per request: the question filter selects by them and every position
+        # sent back is placed by them.
+        self._places_cache: dict[UUID, Places] = {}
 
     # ------------------------------------------------------------------ #
     # Keys                                                               #
@@ -479,6 +491,7 @@ class EmbeddingRepository(BaseRepository):
                 continue
 
             written += 1
+            section_id, question_id = self._resolve_guide_ids(chunk)
             self.session.add(
                 EmbeddingTable(
                     kind=chunk.kind,
@@ -489,6 +502,8 @@ class EmbeddingRepository(BaseRepository):
                     section=chunk.section,
                     main_question=chunk.main_question,
                     sub_question=chunk.sub_question,
+                    section_id=section_id,
+                    question_id=question_id,
                     language=chunk.language,
                     model=model,
                     format_version=chunk.format_version,
@@ -521,6 +536,33 @@ class EmbeddingRepository(BaseRepository):
                 MessageTable.message_id == chunk.message_id,
             )
         ).scalar_one_or_none()
+
+    def _resolve_guide_ids(
+        self, chunk: EmbeddingChunk
+    ) -> tuple[UUID | None, UUID | None]:
+        """The section and question ids of the place a chunk covers, from its
+        interview's own messages there.
+
+        A chunk is built from those messages, which carry the ids the
+        interview stored with them (`PersistenceProtocol.insert_message`), so
+        this copies them rather than working them out again. Every message of
+        one question group carries the same ones, as every message of one
+        section carries the same section id; an interview chunk has neither.
+        """
+        if chunk.section is None:
+            return None, None
+        conditions = [
+            MessageTable.interview_id == chunk.interview_id,
+            MessageTable.section == chunk.section,
+        ]
+        if chunk.main_question is not None:
+            conditions.append(MessageTable.main_question == chunk.main_question)
+        section_id, question_id = self.session.execute(
+            select(
+                func.max(MessageTable.section_id), func.max(MessageTable.question_id)
+            ).where(*conditions)
+        ).one()
+        return section_id, (question_id if chunk.main_question is not None else None)
 
     def delete_for_interviews(self, interview_ids: list[UUID]) -> int:
         if not interview_ids:
@@ -619,8 +661,12 @@ class EmbeddingRepository(BaseRepository):
                 # returns the raw stored value and skips the column type's
                 # decoding, which a UUID does not need and a JSONB did.
                 case((previous_is_interviewer == 1, previous_id), else_=None).label(
-                    "question_id"
+                    "question_message_id"
                 ),
+                # Which guide section and question the row is, as ids: what
+                # rows of different interviews are compared by.
+                MessageTable.section_id,
+                MessageTable.question_id,
             )
             .where(MessageTable.project_id == project_id)
             .subquery()
@@ -724,8 +770,8 @@ class EmbeddingRepository(BaseRepository):
         return or_(
             self._coded_on(source.c.id, by=by, not_by=not_by),
             and_(
-                source.c.question_id.is_not(None),
-                self._coded_on(source.c.question_id, by=by, not_by=not_by),
+                source.c.question_message_id.is_not(None),
+                self._coded_on(source.c.question_message_id, by=by, not_by=not_by),
             ),
         )
 
@@ -879,7 +925,8 @@ class EmbeddingRepository(BaseRepository):
         # `question_content` is, so a respondent writing twice running has no
         # question of their own to have been coded.
         on_question = and_(
-            source.c.question_id.is_not(None), self._coded_on(source.c.question_id, ids)
+            source.c.question_message_id.is_not(None),
+            self._coded_on(source.c.question_message_id, ids),
         )
 
         if scope == "answer":
@@ -956,6 +1003,15 @@ class EmbeddingRepository(BaseRepository):
     #: Namespace for the synthetic ids of un-embedded browse units. A fixed
     #: UUID so the same chunk keeps the same id across processes and restarts.
     BROWSE_NAMESPACE = UUID("6f2a1c7e-0b3d-4f5a-9c8e-1d2b3a4c5d6e")
+
+    def places(self, project_id: UUID) -> Places:
+        """The project's questions placed in its current guide
+        (`app/db/search/places.py`)."""
+        if project_id not in self._places_cache:
+            self._places_cache[project_id] = project_places(
+                self.session, project_id, render_default_guide(self.session, project_id)
+            )
+        return self._places_cache[project_id]
 
     def _survey_interviews(
         self, project_id: UUID, filters: EmbeddingFilters
@@ -1047,43 +1103,22 @@ class EmbeddingRepository(BaseRepository):
         if not filters.questions:
             return None
 
+        places = self.places(project_id)
         if kind == EmbeddingKind.SECTION:
-            return EmbeddingTable.section.in_(
-                {section for section, _ in filters.questions}
+            return EmbeddingTable.section_id.in_(
+                places.section_ids({section for section, _ in filters.questions})
             )
 
+        question_ids = places.question_ids(filters.questions)
         if kind == EmbeddingKind.INTERVIEW:
-            # Scoped by project because message coordinates are only unique
-            # within one guide. The outer statement scopes to the project too,
-            # so this is belt and braces rather than the only guard.
             return EmbeddingTable.interview_id.in_(
                 select(MessageTable.interview_id).where(
                     MessageTable.project_id == project_id,
-                    or_(
-                        *(
-                            and_(
-                                MessageTable.section == section,
-                                MessageTable.main_question == main_question,
-                            )
-                            for section, main_question in filters.questions
-                        )
-                    ),
+                    MessageTable.question_id.in_(question_ids),
                 )
             )
 
-        # An OR of pairs rather than a row-value `IN`: the list is a handful of
-        # questions picked by hand, so the planner sees the same thing either
-        # way, and this stays true on every backend rather than only the one
-        # that supports row constructors.
-        return or_(
-            *(
-                and_(
-                    EmbeddingTable.section == section,
-                    EmbeddingTable.main_question == main_question,
-                )
-                for section, main_question in filters.questions
-            )
-        )
+        return EmbeddingTable.question_id.in_(question_ids)
 
     def _interview_order(self, column, order: BrowseOrder, seed: str):
         """How the interviews themselves are sequenced, as ORDER BY terms.
@@ -1160,14 +1195,8 @@ class EmbeddingRepository(BaseRepository):
 
         if filters.questions:
             message_scope.append(
-                or_(
-                    *(
-                        and_(
-                            source.c.section == section,
-                            source.c.main_question == main_question,
-                        )
-                        for section, main_question in filters.questions
-                    )
+                source.c.question_id.in_(
+                    self.places(project_id).question_ids(filters.questions)
                 )
             )
 
@@ -1256,6 +1285,8 @@ class EmbeddingRepository(BaseRepository):
                 source.c.section,
                 source.c.main_question,
                 source.c.sub_question,
+                source.c.section_id,
+                source.c.question_id,
             ).where(*message_scope)
             within = [source.c.message_id]
             guide_terms = [
@@ -1270,7 +1301,12 @@ class EmbeddingRepository(BaseRepository):
             # data, and letting it through here would be the survey answers
             # walking back in under a different unit.
             grouped = (
-                select(source.c.interview_id, source.c.section)
+                select(
+                    source.c.interview_id,
+                    source.c.section,
+                    # One section of one interview has one id: max is a pick.
+                    func.max(source.c.section_id).label("section_id"),
+                )
                 .where(*message_scope, *self._free_text_conditions(source))
                 .group_by(source.c.interview_id, source.c.section)
             )
@@ -1284,6 +1320,8 @@ class EmbeddingRepository(BaseRepository):
                     source.c.interview_id,
                     source.c.section,
                     source.c.main_question,
+                    func.max(source.c.section_id).label("section_id"),
+                    func.max(source.c.question_id).label("question_id"),
                 )
                 .where(*message_scope, *self._free_text_conditions(source))
                 .group_by(
@@ -1405,8 +1443,8 @@ class EmbeddingRepository(BaseRepository):
         on_coding = or_(
             coding.message_id == source.c.id,
             and_(
-                source.c.question_id.is_not(None),
-                coding.message_id == source.c.question_id,
+                source.c.question_message_id.is_not(None),
+                coding.message_id == source.c.question_message_id,
             ),
         )
         pairs = (
@@ -1509,6 +1547,8 @@ class EmbeddingRepository(BaseRepository):
                     section=section,
                     main_question=main_question,
                     sub_question=sub_question,
+                    section_id=getattr(row, "section_id", None),
+                    question_id=getattr(row, "question_id", None),
                     language=interview.language,
                     text=embedding.text if embedding else None,
                     interview=interview,
@@ -1663,6 +1703,8 @@ class EmbeddingRepository(BaseRepository):
         embeddings: Sequence[ChunkLike],
         filters: EmbeddingFilters | None = None,
         whole_interviews: bool = False,
+        *,
+        places: Places,
     ) -> dict[UUID, ChunkTurns]:
         """The messages behind each chunk, as speaker turns.
 
@@ -1731,6 +1773,8 @@ class EmbeddingRepository(BaseRepository):
                 MessageTable.survey_item,
                 MessageTable.skipped_by_condition,
                 MessageTable.message_id,
+                MessageTable.section_id,
+                MessageTable.question_id,
             )
             .where(
                 MessageTable.interview_id.in_({e.interview_id for e in wanted}),
@@ -1805,6 +1849,10 @@ class EmbeddingRepository(BaseRepository):
                 side = "answer" if respondent else "question"
                 marks = match_spans(text, node, side, scope)
                 carried = (row.survey_item or answered) if respondent else None
+                # Placed in the current guide, which the card labels turns from.
+                placed_section, placed_question = places.place(
+                    row.section_id, row.question_id, row.section, row.main_question
+                )
                 rendered.append(
                     EmbeddingTurn(
                         id=row.id,
@@ -1826,8 +1874,8 @@ class EmbeddingRepository(BaseRepository):
                         # construction, but the probes under it are what a
                         # reader is telling apart -- `3.2.1` from `3.2.2` --
                         # and that is the sub-question.
-                        section=row.section,
-                        main_question=row.main_question,
+                        section=placed_section,
+                        main_question=placed_question,
                         sub_question=row.sub_question,
                     )
                 )
@@ -1918,6 +1966,9 @@ class EmbeddingRepository(BaseRepository):
                 MessageTable.survey_item,
                 MessageTable.skipped_by_condition,
                 MessageTable.image,
+                MessageTable.message_id,
+                MessageTable.section_id,
+                MessageTable.question_id,
             )
             .where(
                 MessageTable.interview_id == interview_id,
@@ -1927,26 +1978,34 @@ class EmbeddingRepository(BaseRepository):
         ).all()
 
         node = parse(keyword) if keyword and keyword.strip() else None
+        places = self.places(project_id)
 
         turns: list[TranscriptTurn] = []
         # The item is stored on the interviewer's message and read on the
         # respondent's, because what a reader judges is the answer and the
         # options it was chosen from together. The transcript page moves it the
         # same way; doing it here means both do it once.
-        pending_item = None
+        answered_items = survey_items_by_answer(rows)
         for row in rows:
             if not row.content.strip():
                 continue
 
             respondent = MessageRole(row.role) == MessageRole.USER
-            item = row.survey_item
             text = row.content.strip()
             # Marked against the stripped text, because that is what the
             # offsets index into -- the same reason `turns_for` strips first.
             side = "answer" if respondent else "question"
             marks = match_spans(text, node, side, keyword_scope)
-            carried = item or pending_item if respondent else None
+            carried = (
+                (row.survey_item or answered_items.get(row.message_id))
+                if respondent
+                else None
+            )
             image = row.image if isinstance(row.image, Image) else None
+            # Placed in the current guide, which the page labels turns from.
+            section, main_question = places.place(
+                row.section_id, row.question_id, row.section, row.main_question
+            )
             turns.append(
                 TranscriptTurn(
                     id=row.id,
@@ -1958,12 +2017,11 @@ class EmbeddingRepository(BaseRepository):
                     survey_item=carried,
                     image=image,
                     skipped=row.skipped_by_condition,
-                    section=row.section,
-                    main_question=row.main_question,
+                    section=section,
+                    main_question=main_question,
                     sub_question=row.sub_question,
                 )
             )
-            pending_item = None if respondent else item
 
         return turns
 
@@ -2232,9 +2290,12 @@ class EmbeddingRepository(BaseRepository):
             EmbeddingTable.main_question,
             EmbeddingTable.sub_question,
             EmbeddingTable.language,
+            EmbeddingTable.section_id,
+            EmbeddingTable.question_id,
         )
 
         rows = self.session.execute(statement).all()
+        places = self.places(project_id)
 
         if not rows:
             return [], np.empty((0, 0), dtype=VECTOR_DTYPE), []
@@ -2246,7 +2307,15 @@ class EmbeddingRepository(BaseRepository):
         return (
             [row[0] for row in rows],
             matrix,
-            [ChunkCoordinates(row[2], row[3], row[4], str(row[5])) for row in rows],
+            # Placed in the current guide: the question axis groups chunks of
+            # different interviews, and their own positions are places in
+            # their own copies of the guide.
+            [
+                ChunkCoordinates(
+                    *places.place(row[6], row[7], row[2], row[3]), row[4], str(row[5])
+                )
+                for row in rows
+            ],
         )
 
     def set_text(self, chunk_key: str, text: str) -> bool:

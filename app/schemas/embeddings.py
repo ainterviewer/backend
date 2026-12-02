@@ -17,6 +17,7 @@ from ..types import GroupKind, InterviewType, Projection, TurnRole
 from .common import LanguageFilter, OffsetParams, Schema
 
 if TYPE_CHECKING:
+    from ..db.search.places import Places
     from ..db.tables import InterviewTable
 
 
@@ -277,13 +278,26 @@ class EmbeddingSearchHit(Schema):
         score: float | None,
         turns: ChunkTurns | None = None,
         number: int | None = None,
+        *,
+        places: Places,
     ) -> EmbeddingSearchHit:
         """One row, from either an embedding or a browsed unit.
 
         `BrowseUnit` is shaped to answer the same attributes deliberately, so
         browsing renders through this rather than through a parallel model that
         would drift from it card by card.
+
+        Its position is sent placed in the project's current guide by `places`
+        (`EmbeddingRepository.places`): the row's own is a place in its
+        interview's copy of the guide, and the page labels it from the current
+        one. Required, so that no caller sends a raw position by omission.
         """
+        section, main_question = places.place(
+            getattr(embedding, "section_id", None),
+            getattr(embedding, "question_id", None),
+            embedding.section,
+            embedding.main_question,
+        )
         interview = embedding.interview
         project_participant = interview.project_participant if interview else None
         participant = project_participant.participant if project_participant else None
@@ -296,8 +310,8 @@ class EmbeddingSearchHit(Schema):
             text=embedding.text,
             interview_id=embedding.interview_id,
             message_id=embedding.message_id,
-            section=embedding.section,
-            main_question=embedding.main_question,
+            section=section,
+            main_question=main_question,
             sub_question=embedding.sub_question,
             language=embedding.language,
             interview_created_at=interview.created_at if interview else None,
