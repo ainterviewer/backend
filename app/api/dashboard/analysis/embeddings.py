@@ -10,7 +10,7 @@ from sqlalchemy.exc import NoResultFound
 from starlette.concurrency import run_in_threadpool
 
 from ainterviewer.constants import LANGUAGES
-from ainterviewer.interview_guides import SurveyItem
+from ainterviewer.interview_guides import InterviewGuide, SurveyItem
 from ainterviewer.interview_guides.survey_items import CheckboxItem
 from ainterviewer.types import EmbeddingKind
 
@@ -549,6 +549,7 @@ def _facet_values(rows: list, options: list[str]) -> tuple[list[SurveyFacetValue
 def _facet_cohorts(
     session,
     project_id: UUID,
+    guide: InterviewGuide | None,
     coordinates: Iterable[Coordinate],
     survey: SurveyFilter | None,
     scope: set[UUID],
@@ -581,7 +582,7 @@ def _facet_cohorts(
             else {},
         )
         each[selected] = matching_interviews(
-            session, project_id, one, include_synthetic=include_synthetic
+            session, project_id, guide, one, include_synthetic=include_synthetic
         )
 
     cohorts: dict[Coordinate, set[UUID]] = {}
@@ -624,16 +625,17 @@ def survey_facets(
     that would undo it: an option nobody in the cohort chose reads zero rather
     than disappearing.
     """
-    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
+    # The current draft, for the authored wording and the option labels. The
+    # interviews ran against per-interview snapshots, so this is what the
+    # questions are *called* and not what they were. It is also where the
+    # answers are placed: by question id, so a coordinate is one question.
+    guide = render_default_guide(session, project_id)
+
+    rows = answer_rows(session, project_id, guide, include_synthetic=include_synthetic)
 
     by_coordinate: dict[Coordinate, list] = {}
     for row in rows:
         by_coordinate.setdefault(row.coordinate, []).append(row)
-
-    # The current draft, for the authored wording and the option labels. The
-    # interviews ran against per-interview snapshots, so this is what the
-    # questions are *called* and not what they were.
-    guide = render_default_guide(session, project_id)
 
     authored: dict[Coordinate, tuple[str, SurveyItem | None]] = {}
     if guide is not None:
@@ -647,6 +649,7 @@ def survey_facets(
     cohorts = _facet_cohorts(
         session,
         project_id,
+        guide,
         by_coordinate,
         survey,
         {row.interview_id for row in rows} if scope is None else scope,

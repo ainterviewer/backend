@@ -1472,18 +1472,23 @@ async def export_survey_responses(
     interview, a column per survey item of the guide. The Excel file adds a
     `Questions` sheet describing each column."""
     summaries, param_values = _selected_for_export(db, jwt, project_id, export_request)
-    interview_ids = [summary.id for summary in summaries]
+    guide = render_default_guide(db.session, project_id)
+    rows = answer_rows(
+        db.session,
+        project_id,
+        guide,
+        interview_ids=[summary.id for summary in summaries],
+    )
     export = await run_in_threadpool(
         export_survey_responses_file,
         [
             Respondent(summary, param_values.get(summary.id) or {})
             for summary in summaries
         ],
-        answer_rows(db.session, project_id, interview_ids=interview_ids),
+        rows,
         project_id=project_id,
         format=export_request.format,
-        guide=render_default_guide(db.session, project_id),
-        question_ids=db.interviews.get_guide_question_ids(project_id, interview_ids),
+        guide=guide,
         external_params=db.projects.get_external_params(project_id),
         tz=_export_timezone(export_request.timezone),
     )

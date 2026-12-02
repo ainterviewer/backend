@@ -12,14 +12,11 @@ answer. Probes are left out -- they are follow-ups the model wrote, not
 variables -- and so are questions with no survey item, whose answer to the main
 question is only the start of what the respondent said about it.
 
-Columns are keyed by question *id*, not by the `(section, main_question)`
-position a message carries. A position is a place in that interview's own copy
-of the guide, which a shuffle reorders and an edit between versions moves: keyed
-by position, an export of a project whose guide changed put answers to one
-question under another's header. The id is read off the interview's own guide
-at that position (`get_guide_question_ids`). Every stored guide carries them;
-should a question ever lack one, its answers get a column of their own, keyed
-by position, rather than borrowing the header of whatever stands there now.
+A column is a question, not a position: `answer_rows` places every answer in
+the current guide by the question's id, read off the interview's own copy, so
+answers follow their question through shuffles and versions that moved it. A
+question no longer in the guide keeps its answers in a column marked as
+removed, after the guide's.
 
 The answer is written as the respondent saw it, in their interview's language,
 with an encoded answer described as text (a Likert grid's as "row: option"
@@ -43,7 +40,7 @@ from xlsxwriter import Workbook
 from ainterviewer.interview_guides import InterviewGuide, SurveyItem
 from ainterviewer.interview_guides.survey_items import NumberItem, SliderItem
 
-from ...db.search.survey_answers import AnswerRow, Coordinate
+from ...db.search.survey_answers import AnswerRow, Coordinate, removed_section
 from ...db.utils import EXTERNAL_PARAM_PREFIX
 from ...schemas.interviews import InterviewSummaryPublic
 from ...types import ExternalParam
@@ -66,15 +63,8 @@ META_COLUMNS = (
 )
 
 
-#: What a column is keyed by: the question's id, or its position where the
-#: interview's guide records no id for it.
-QuestionKey = UUID | Coordinate
-
-#: An interview's question ids by position, `[section][main_question]`.
-QuestionIds = list[list[UUID | None]]
-
-#: One interview's answers by question.
-Answers = dict[QuestionKey, AnswerRow]
+#: One interview's answers by question, placed in the current guide.
+Answers = dict[Coordinate, AnswerRow]
 
 
 @dataclass(frozen=True)
@@ -89,7 +79,7 @@ class Respondent:
 class SurveyColumn:
     """One survey item, as a column of the table."""
 
-    key: QuestionKey
+    coordinate: Coordinate
     #: Its number in the current guide, `2.3`; None once it has been removed.
     label: str | None
     question: str
@@ -108,19 +98,7 @@ def _plain(text: str) -> str:
     return " ".join(markup.plain(markup.parse(text, markup=True)).split())
 
 
-def _key(row: AnswerRow, question_ids: QuestionIds | None) -> QuestionKey:
-    """The question an answer row answers, by its interview's own guide."""
-    section, main_question = row.coordinate
-    if question_ids is not None and section < len(question_ids):
-        ids = question_ids[section]
-        if main_question < len(ids) and (question_id := ids[main_question]):
-            return question_id
-    return row.coordinate
-
-
-def survey_answers(
-    rows: Sequence[AnswerRow], question_ids: Mapping[UUID, QuestionIds]
-) -> dict[UUID, Answers]:
+def survey_answers(rows: Sequence[AnswerRow]) -> dict[UUID, Answers]:
     """The answer rows by interview and question.
 
     `rows` come in message order (`answer_rows`), so a question asked twice
@@ -128,8 +106,7 @@ def survey_answers(
     """
     answers: dict[UUID, Answers] = {}
     for row in rows:
-        key = _key(row, question_ids.get(row.interview_id))
-        answers.setdefault(row.interview_id, {})[key] = row
+        answers.setdefault(row.interview_id, {})[row.coordinate] = row
     return answers
 
 
@@ -147,40 +124,45 @@ def survey_columns(
     The current guide's are numbered and worded as the analysis views show
     them, in the project's default language. A question since removed (or one
     whose survey item was) is worded as its first respondent saw it and
-    follows, in the order it was asked, so its answers are not dropped.
+    follows, where `answer_rows` placed it, so its answers are not dropped.
     """
     columns: list[SurveyColumn] = []
     names: set[str] = set()
 
-    def add(key, label, question, item):
+    def add(coordinate, label, question, item):
         name = f"{label} {question}" if label else f"(removed) {question}"
         unique, n = name, 1
         while unique in names:
             n += 1
             unique = f"{name} ({n})"
         names.add(unique)
-        columns.append(SurveyColumn(key, label, question, item, unique))
+        columns.append(SurveyColumn(coordinate, label, question, item, unique))
 
-    seen: set[QuestionKey] = set()
+    authored: set[Coordinate] = set()
     if guide is not None:
         for s, section in enumerate(guide.question_sections):
             for q, question in enumerate(section.questions):
                 if question.survey_item is not None and question.can_answer:
-                    seen.add(question.id)
+                    authored.add((s, q))
                     add(
-                        question.id,
+                        (s, q),
                         f"{s + 1}.{q + 1}",
                         _plain(question.main_question),
                         question.survey_item,
                     )
 
-    removed: dict[QuestionKey, AnswerRow] = {}
+    others: dict[Coordinate, AnswerRow] = {}
     for interview in answers.values():
-        for key, row in interview.items():
-            if key not in seen:
-                removed.setdefault(key, row)
-    for key, row in sorted(removed.items(), key=lambda entry: entry[1].coordinate):
-        add(key, None, _plain(row.question), row.item)
+        for coordinate, row in interview.items():
+            if coordinate not in authored:
+                others.setdefault(coordinate, row)
+    trailing = removed_section(guide)
+    for coordinate, row in sorted(others.items()):
+        # Either removed, or still in the guide but no longer a survey item:
+        # only the first is out of the guide's numbering.
+        section, main_question = coordinate
+        label = None if section >= trailing else f"{section + 1}.{main_question + 1}"
+        add(coordinate, label, _plain(row.question), row.item)
 
     return columns
 
@@ -195,16 +177,15 @@ def survey_table(
     respondents: Sequence[Respondent],
     rows: Sequence[AnswerRow],
     guide: InterviewGuide | None,
-    question_ids: Mapping[UUID, QuestionIds],
     external_params: Sequence[ExternalParam],
     tz: ZoneInfo,
 ) -> tuple[pl.DataFrame, list[SurveyColumn]]:
     """The wide table, and the survey columns it holds in order.
 
-    `rows` are the respondents' answers (`answer_rows`), `question_ids` each
-    interview's guide's ids by position (`get_guide_question_ids`).
+    `rows` are the respondents' answers, as `answer_rows` placed them in
+    `guide`.
     """
-    answers = survey_answers(rows, question_ids)
+    answers = survey_answers(rows)
     columns = survey_columns(guide, answers)
     param_names = [param.name for param in external_params]
 
@@ -242,7 +223,7 @@ def survey_table(
                 _scalar(respondent.external_params.get(name))
             )
         for column in columns:
-            answer = given.get(column.key)
+            answer = given.get(column.coordinate)
             data[column.name].append(None if answer is None else _text(answer))
 
     schema: dict[str, pl.DataType | type[pl.DataType]] = dict.fromkeys(data, pl.String)
@@ -307,7 +288,6 @@ def export_survey_responses(
     project_id: UUID4,
     format: SurveyExportFormat,
     guide: InterviewGuide | None,
-    question_ids: Mapping[UUID, QuestionIds],
     external_params: Sequence[ExternalParam],
     tz: ZoneInfo,
 ) -> ExportFile:
@@ -316,9 +296,7 @@ def export_survey_responses(
     The Excel file has a second sheet, `Questions`, listing each column's full
     question, item type and options.
     """
-    df, columns = survey_table(
-        respondents, rows, guide, question_ids, external_params, tz
-    )
+    df, columns = survey_table(respondents, rows, guide, external_params, tz)
     with io.BytesIO() as stream:
         if format == "csv":
             df.write_csv(stream)

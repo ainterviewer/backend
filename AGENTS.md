@@ -803,6 +803,21 @@ The public language lists use `ProjectLanguage` (`app/schemas/projects.py`), whi
 stays free of the flag: it comes straight out of the shared `LANGUAGES`
 constant and knows nothing about projects.
 
+### Answers belong to questions, not positions
+
+A message's `section` / `main_question` is a place in **its own interview's
+copy** of the guide (`interview.interview_guide`), which a shuffle reorders
+and an edit between versions moves. Grouping answers by it puts one
+question's answers under another's card. Which question it was is the id at
+that place in the copy (`question_id_at`, `app/db/search/survey_answers.py`),
+and `guide_places` says where that question stands in the current guide --
+after the guide's sections, if it is no longer in it. `answer_rows` returns
+rows placed that way, so the explore view's survey filter and facets, the
+report and the survey responses export all mean the current guide by a
+coordinate. Read answers through it, or place them the same way; never key
+them by the raw message coordinate. Copies from before content versions got
+the project's ids by revision `f0d3732761e4`.
+
 ### Content versions: draft, published, revision
 
 **`projectcontent` is the draft; respondents never read it.** They get the

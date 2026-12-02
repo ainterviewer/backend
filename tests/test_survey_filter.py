@@ -33,6 +33,7 @@ from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, MessageRole, MessageType
 from app.api.dashboard.analysis.embeddings import _parse_survey, survey_facets
 from app.db.repositories.embedding import EmbeddingFilters, EmbeddingRepository
+from app.db.repositories.project import render_default_guide
 from app.db.search.survey_answers import (
     OptionValue,
     Range,
@@ -121,7 +122,8 @@ def browse(session, **filters):
 
 
 def matching(session, filter_, **kwargs):
-    return matching_interviews(session, PROJECT, filter_, **kwargs)
+    guide = render_default_guide(session, PROJECT)
+    return matching_interviews(session, PROJECT, guide, filter_, **kwargs)
 
 
 def respondent(session, gender, answer="It has been a long year.", **interview_kwargs):
@@ -233,7 +235,7 @@ class TestCheckboxes:
         builder.exchange("How do you travel?", "Bike, Bus", survey_item=TRANSPORT)
         session.flush()
 
-        rows = answer_rows(session, PROJECT)
+        rows = answer_rows(session, PROJECT, None)
         assert values_of(rows[0]) == [OptionValue(0), OptionValue(1)]
 
     def test_it_matches_on_any_of_them(self, session):
@@ -307,7 +309,7 @@ class TestWhichAnswersCount:
         )
         session.flush()
 
-        assert answer_rows(session, PROJECT) == []
+        assert answer_rows(session, PROJECT, None) == []
 
     def test_a_question_a_condition_skipped_past_is_not_asked(self, session):
         """It was written to the transcript but never put to the respondent, so
@@ -322,7 +324,7 @@ class TestWhichAnswersCount:
         builder.say(MessageRole.USER, "Male")
         session.flush()
 
-        assert answer_rows(session, PROJECT) == []
+        assert answer_rows(session, PROJECT, None) == []
 
     def test_a_probe_is_not_a_variable(self, session):
         """Only authored main questions are cohort variables: a follow-up is
@@ -333,14 +335,14 @@ class TestWhichAnswersCount:
         )
         session.flush()
 
-        assert answer_rows(session, PROJECT) == []
+        assert answer_rows(session, PROJECT, None) == []
 
     def test_a_free_text_question_offers_nothing_to_filter_by(self, session):
         builder = Builder(session)
         builder.exchange("How has the year been?", "Long.")
         session.flush()
 
-        assert answer_rows(session, PROJECT) == []
+        assert answer_rows(session, PROJECT, None) == []
 
 
 def guide(session, *items):

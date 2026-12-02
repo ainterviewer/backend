@@ -63,6 +63,7 @@ from ..tables import (
     ProjectParticipantTable,
 )
 from .base import BaseRepository
+from .project import render_default_guide
 
 # Stored vectors are raw little-endian float32, `dim` of them. They are L2
 # normalised by the embedding server, so a dot product *is* the cosine
@@ -970,6 +971,7 @@ class EmbeddingRepository(BaseRepository):
             self._survey_cache[key] = matching_interviews(
                 self.session,
                 project_id,
+                render_default_guide(self.session, project_id),
                 filters.survey,
                 include_synthetic=filters.include_synthetic,
             )

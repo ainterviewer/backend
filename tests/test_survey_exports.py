@@ -1,20 +1,19 @@
 """The survey responses export: a row per interview, a column per survey item.
 
 Built on a real in-memory database, so what is tested is the route's path:
-the answers as `answer_rows` reads them, the question ids as
-`get_guide_question_ids` reads them, and the table made of both.
+the answers as `answer_rows` reads them and places them in the current guide,
+and the table made of them.
 """
 
 import datetime
 import io
-import json
 import uuid
 import zipfile
 from zoneinfo import ZoneInfo
 
 import polars as pl
 import pytest
-from sqlalchemy import create_engine, text
+from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import InterviewGuide
@@ -25,7 +24,6 @@ from ainterviewer.interview_guides.survey_items import (
 )
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import InterviewStatus, MessageRole
-from app.db.repositories.interview import InterviewRepository, _question_ids
 from app.db.search.survey_answers import answer_rows
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import Base, InterviewTable, MessageTable
@@ -187,14 +185,13 @@ def _inputs(session, interviews):
     ids = [interview.table.id for interview in interviews]
     return (
         [interview.respondent for interview in interviews],
-        answer_rows(session, PROJECT, interview_ids=ids),
-        InterviewRepository(session).get_guide_question_ids(PROJECT, ids),
+        answer_rows(session, PROJECT, GUIDE, interview_ids=ids),
     )
 
 
 def table(session, interviews, *, params=(), tz=UTC) -> pl.DataFrame:
-    respondents, rows, question_ids = _inputs(session, interviews)
-    df, _ = survey_table(respondents, rows, GUIDE, question_ids, list(params), tz)
+    respondents, rows = _inputs(session, interviews)
+    df, _ = survey_table(respondents, rows, GUIDE, list(params), tz)
     return df
 
 
@@ -290,22 +287,6 @@ def test_a_question_no_longer_in_the_guide_keeps_its_answers(session):
     assert df["(removed) Do you own a boat?"].to_list() == ["Male"]
 
 
-def test_a_question_without_an_id_never_borrows_another_s_header(session):
-    interview = english(session)
-    session.flush()
-    stored = GUIDE.model_dump(mode="json")
-    del stored["question_sections"][0]["questions"][0]["id"]
-    session.execute(
-        text("UPDATE interview SET interview_guide = :guide WHERE id = :id"),
-        {"guide": json.dumps(stored), "id": interview.table.id.hex},
-    )
-
-    df = table(session, [interview])
-    assert df["1.1 What is your gender?"].to_list() == [None]
-    assert df["(removed) What is your gender?"].to_list() == ["Female"]
-    assert df["1.3 How satisfied are you?"].to_list() == [7]
-
-
 def test_external_params_get_a_column_each(session):
     params = [
         ExternalParam(name="cohort", type="str"),
@@ -349,7 +330,7 @@ def test_timestamps_follow_the_requested_zone(session):
 
 @pytest.mark.parametrize("format", ["csv", "xlsx"])
 def test_export_writes_every_interview(session, format):
-    respondents, rows, question_ids = _inputs(
+    respondents, rows = _inputs(
         session,
         [
             english(session, params={"age": 42, "score": 1.5, "active": True}),
@@ -362,7 +343,6 @@ def test_export_writes_every_interview(session, format):
         project_id=PROJECT,
         format=format,
         guide=GUIDE,
-        question_ids=question_ids,
         external_params=[
             ExternalParam(name="age", type="int"),
             ExternalParam(name="score", type="float"),
@@ -393,16 +373,7 @@ def test_no_interviews_still_exports_the_header(format):
         project_id=PROJECT,
         format=format,
         guide=GUIDE,
-        question_ids={},
         external_params=[],
         tz=UTC,
     )
     assert export.content
-
-
-def test_stored_guides_give_none_for_a_question_without_an_id():
-    stored = GUIDE.model_dump(mode="json")
-    fruit_id = stored["question_sections"][1]["questions"][0].pop("id")
-    assert fruit_id
-    assert _question_ids(stored) == [[GENDER_ID, DAY_ID, SATISFACTION_ID], [None]]
-    assert _question_ids(None) == []
