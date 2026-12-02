@@ -49,88 +49,12 @@ from ainterviewer.types import MessageRole, MessageType
 
 from ...types import InterviewType
 from ..tables import InterviewTable, MessageTable
-
-#: A place in the interview guide: zero-based ``(section, main_question)``, the
-#: same pair the question filter and the annotate view use.
-#:
-#: On a message it is a place in *that interview's* copy of the guide, which a
-#: shuffle reorders and an edit between versions moves. Everything this module
-#: returns has been placed in the project's *current* guide instead, by the
-#: question's id (`place_rows`), so one coordinate is one question for every
-#: interview.
-Coordinate = tuple[int, int]
-
-#: What identifies a question across interviews: its id, or where an
-#: interview's guide records none, the place it was asked at.
-QuestionKey = UUID | Coordinate
+from .places import Coordinate, QuestionKey, project_places
 
 #: What the respondent's client submits for a question they declined. Stored
 #: verbatim as the answer's content, so it has to be read as "no answer" rather
 #: than as a value somebody chose.
 SKIP_TOKENS = frozenset(token.value for token in CustomToken)
-
-
-def question_id_at(guide: Any, section: Any, main_question: Any) -> ColumnElement[Any]:
-    """The id of the question at a place in an interview's own guide, in SQL:
-    text, or NULL where the guide has no question (or no id) there.
-
-    SQLite's `json_extract` with a path built per row. It keeps a parsed
-    document per value, so it costs milliseconds even over thousands of
-    question messages of a large guide.
-    """
-    path = func.printf(
-        "$.question_sections[%d].questions[%d].id", section, main_question
-    )
-    return func.json_extract(guide, path)
-
-
-def parse_question_id(value: str | None) -> UUID | None:
-    try:
-        return UUID(value) if value else None
-    except ValueError:
-        return None
-
-
-def guide_places(
-    guide: InterviewGuide | None,
-    asked: Iterable[tuple[QuestionKey, Coordinate]],
-) -> dict[QuestionKey, Coordinate]:
-    """Where each question sits in the current guide.
-
-    `asked` is every question the caller has answers to, with a place it was
-    asked at. A question in the current guide is placed where it stands there,
-    one without an id where it was asked.
-    One it no longer has is placed in one more section after the guide's
-    last, in the order it was asked in, so it never takes the place of a
-    question that is there now. The order depends only on what was asked, not
-    on who is being looked at, so a filter built from one request's places
-    means the same in the next.
-    """
-    places: dict[QuestionKey, Coordinate] = {}
-    if guide is not None:
-        for s, section in enumerate(guide.question_sections):
-            for q, question in enumerate(section.questions):
-                places[question.id] = (s, q)
-
-    first_asked: dict[QuestionKey, Coordinate] = {}
-    for key, coordinate in asked:
-        if isinstance(key, tuple):
-            # No id to go by (a guide stored without one, which none is
-            # since revision f0d3732761e4): the place it was asked at is all
-            # there is.
-            places.setdefault(key, key)
-        elif key not in places:
-            first_asked[key] = min(first_asked.get(key, coordinate), coordinate)
-    removed = sorted(first_asked, key=lambda key: (first_asked[key], str(key)))
-    trailing = removed_section(guide)
-    for n, key in enumerate(removed):
-        places[key] = (trailing, n)
-    return places
-
-
-def removed_section(guide: InterviewGuide | None) -> int:
-    """The section `guide_places` puts questions no longer in the guide in."""
-    return 0 if guide is None else len(guide.question_sections)
 
 
 #: Item types whose answers are one of a fixed list of options.
@@ -347,7 +271,8 @@ def answer_rows(
     include_synthetic: bool = False,
 ) -> list[AnswerRow]:
     """Every answer given to a survey item, in message order, placed in
-    `guide`, the project's current one (`render_default_guide`).
+    `guide`, the project's current one (`render_default_guide`), by the
+    question's id (`app/db/search/places.py`).
 
     Restricted to authored main questions -- a probe is a follow-up, not a
     variable -- so an interview answers each question once, unless it asked
@@ -355,9 +280,8 @@ def answer_rows(
     left standing.
 
     `interview_ids` narrows it to those interviews, synthetic tests included
-    when named. The places of questions no longer in the guide are still
-    decided over every interview of the project (`guide_places`), so they do
-    not move with the selection.
+    when named. Places are the project's (`project_places`): a removed
+    question's does not move with the selection.
 
     Questions a condition skipped past are left out: they were never put to
     the respondent, so the message that follows one is the *next* question's,
@@ -381,9 +305,6 @@ def answer_rows(
     elif not include_synthetic:
         conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
 
-    question_id = question_id_at(
-        InterviewTable.interview_guide, question.section, question.main_question
-    ).label("question_id")
     rows = session.execute(
         select(
             question.interview_id,
@@ -392,7 +313,7 @@ def answer_rows(
             question.survey_item,
             question.content.label("question"),
             question.message_id,
-            question_id,
+            question.question_id,
             answer.content,
             InterviewTable.language,
         )
@@ -418,51 +339,14 @@ def answer_rows(
             language=row.language or "",
             question=row.question,
             message_id=row.message_id,
-            question_id=parse_question_id(row.question_id),
+            question_id=row.question_id,
         )
         for row in rows
     ]
-    asked = (
-        asked_questions(session, project_id, include_synthetic=True)
-        if interview_ids is not None
-        else [(row.key, row.coordinate) for row in answers]
-    )
-    places = guide_places(guide, asked)
-    return [row._replace(coordinate=places[row.key]) for row in answers]
-
-
-def asked_questions(
-    session: Session, project_id: UUID, *, include_synthetic: bool
-) -> list[tuple[QuestionKey, Coordinate]]:
-    """Every survey question the project's interviews asked, by key, with a
-    place it was asked at: what `guide_places` orders removed questions by."""
-    conditions = [
-        MessageTable.project_id == project_id,
-        *main_question_conditions(MessageTable),
-        has_survey_item(MessageTable.survey_item),
-    ]
-    if not include_synthetic:
-        conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
-    rows = session.execute(
-        select(
-            MessageTable.section,
-            MessageTable.main_question,
-            question_id_at(
-                InterviewTable.interview_guide,
-                MessageTable.section,
-                MessageTable.main_question,
-            ).label("question_id"),
-        )
-        .join(InterviewTable, InterviewTable.id == MessageTable.interview_id)
-        .where(*conditions)
-        .distinct()
-    ).all()
+    places = project_places(session, project_id, guide)
     return [
-        (
-            parse_question_id(row.question_id) or (row.section, row.main_question),
-            (row.section, row.main_question),
-        )
-        for row in rows
+        row._replace(coordinate=places.question(row.question_id, *row.coordinate))
+        for row in answers
     ]
 
 

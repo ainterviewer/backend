@@ -22,17 +22,14 @@ from ainterviewer.interview_guides import (
 from ainterviewer.interview_guides.survey_items import RadioItem
 from ainterviewer.types import MessageRole
 from app.api.dashboard.analysis.embeddings import survey_facets
-from app.api.dashboard.analysis.report import (
-    NO_LONGER_IN_THE_GUIDE,
-    get_project_item_distributions,
-)
+from app.api.dashboard.analysis.report import get_project_item_distributions
 from app.db.crud import InterviewDataBase
 from app.db.repositories.project import render_default_guide
+from app.db.search.places import NO_LONGER_IN_THE_GUIDE, guide_places
 from app.db.search.survey_answers import (
     OptionValue,
     SurveyFilter,
     answer_rows,
-    guide_places,
     matching_interviews,
 )
 from app.db.sqlite.regexp import register_regexp
@@ -118,6 +115,9 @@ def _interview(session, guide: InterviewGuide, answers: list[str]) -> uuid.UUID:
                     content=content,
                     section=0,
                     main_question=q,
+                    # As the interview stores them.
+                    section_id=guide.question_sections[0].id,
+                    question_id=question.id,
                     sub_question=0,
                     survey_item=item,
                 )
@@ -157,12 +157,14 @@ def test_guide_places():
             ((2, 5), (2, 5)),
         ],
     )
-    assert places[gender.id] == (0, 0)
-    assert places[travel.id] == (0, 1)
+    assert places.question(gender.id, 9, 9) == (0, 0)
+    assert places.question(travel.id, 0, 0) == (0, 1)
     # After the guide's one section, in the order they were asked.
-    assert places[older] == (1, 0)
-    assert places[old] == (1, 1)
-    assert places[(2, 5)] == (2, 5)
+    assert places.question(older, 0, 1) == (1, 0)
+    assert places.question(old, 0, 3) == (1, 1)
+    # No id: where it was asked.
+    assert places.question(None, 2, 5) == (2, 5)
+    assert places.question_ids([(0, 1), (1, 1)]) == {travel.id, old}
 
 
 def test_a_shuffled_interview_is_filtered_by_the_question_it_answered(session):

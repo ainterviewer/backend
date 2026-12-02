@@ -1035,8 +1035,12 @@ class InterviewRepository(BaseRepository):
         skipped_by_condition: bool = False,
         security_intervention: SecurityIntervention | None = None,
         suggested_probe: str | None = None,
+        section_id: UUID | None = None,
+        question_id: UUID | None = None,
     ) -> int:
         message = MessageTable(
+            section_id=section_id,
+            question_id=question_id,
             content=content,
             project_id=project_id,
             message_type=message_type,

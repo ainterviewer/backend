@@ -42,16 +42,12 @@ from ainterviewer.interview_guides.survey_items import (
 from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
 
 from ....db.repositories.project import render_default_guide
-from ....db.search.survey_answers import QuestionKey as AskedKey
+from ....db.search.places import NO_LONGER_IN_THE_GUIDE, project_places
 from ....db.search.survey_answers import (
-    guide_places,
     index_options,
     is_answer,
     main_question_conditions,
     normalize_answer,
-    parse_question_id,
-    question_id_at,
-    removed_section,
 )
 from ....db.tables import InterviewTable, MessageTable, TaskTable
 from ....dependencies import (
@@ -84,9 +80,6 @@ router = APIRouter(
     tags=["report"],
     dependencies=[Depends(require_preview(PreviewFeature.REPORT))],
 )
-
-#: How the section holding questions the guide no longer has is described.
-NO_LONGER_IN_THE_GUIDE = "No longer in the guide"
 
 # The task row the interview writes for every condition it evaluates.
 CONDITION_TASK = "evaluate_condition"
@@ -776,15 +769,10 @@ def get_project_item_distributions(
             MessageTable.main_question,
             MessageTable.survey_item,
             MessageTable.skipped_by_condition,
-            question_id_at(
-                InterviewTable.interview_guide,
-                MessageTable.section,
-                MessageTable.main_question,
-            ).label("question_id"),
+            MessageTable.question_id,
             interviews.c.language,
         )
         .join(interviews, interviews.c.id == MessageTable.interview_id)
-        .join(InterviewTable, InterviewTable.id == MessageTable.interview_id)
         .where(
             MessageTable.project_id == project_id,
             or_(
@@ -814,24 +802,21 @@ def get_project_item_distributions(
     # The current draft, for the questions' wording and the sections' labels,
     # and the guide every question is placed in. A message's indices are its
     # place in *its* interview's copy of the guide, which a shuffle reorders
-    # and an edit between versions moves; the question's id, read off that
-    # copy, says which question it was, and `guide_places` where that question
-    # stands now -- after the guide's sections, if it is no longer in it.
+    # and an edit between versions moves; the question's id, stored on the
+    # row, says which question it was, and `project_places` where that
+    # question stands now -- after the guide's sections, if it is no longer
+    # in it.
     default_guide = render_default_guide(session, project_id)
-
-    def asked_key(row) -> AskedKey:
-        return parse_question_id(row.question_id) or (row.section, row.main_question)
-
-    questions = [row for row in rows if row.role == MessageRole.ASSISTANT]
-    places = guide_places(
-        default_guide,
-        ((asked_key(row), (row.section, row.main_question)) for row in questions),
-    )
+    places = project_places(session, project_id, default_guide)
 
     collected: dict[QuestionKey, _Collected] = defaultdict(_Collected)
 
-    for row in questions:
-        key: QuestionKey = places[asked_key(row)]
+    for row in rows:
+        if row.role != MessageRole.ASSISTANT:
+            continue
+        key: QuestionKey = places.question(
+            row.question_id, row.section, row.main_question
+        )
         bucket = collected[key]
 
         if row.skipped_by_condition:
@@ -905,7 +890,7 @@ def get_project_item_distributions(
     for key in sorted(collected):
         if key not in authored:
             ordered_keys.append(key)
-    trailing = removed_section(default_guide)
+    trailing = places.removed_section
     if any(section >= trailing for section, _ in collected):
         sections.append(
             GuideSection(section=trailing, description=NO_LONGER_IN_THE_GUIDE)

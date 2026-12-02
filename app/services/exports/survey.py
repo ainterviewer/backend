@@ -40,7 +40,8 @@ from xlsxwriter import Workbook
 from ainterviewer.interview_guides import InterviewGuide, SurveyItem
 from ainterviewer.interview_guides.survey_items import NumberItem, SliderItem
 
-from ...db.search.survey_answers import AnswerRow, Coordinate, removed_section
+from ...db.search.places import Coordinate, removed_section
+from ...db.search.survey_answers import AnswerRow
 from ...db.utils import EXTERNAL_PARAM_PREFIX
 from ...schemas.interviews import InterviewSummaryPublic
 from ...types import ExternalParam

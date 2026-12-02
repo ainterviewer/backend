@@ -1310,6 +1310,13 @@ class MessageTable(Base):
     section: Mapped[int | None] = mapped_column()
     main_question: Mapped[int | None] = mapped_column()
     sub_question: Mapped[int | None] = mapped_column()
+    # Which section and question of the guide `section` / `main_question` are,
+    # as the interview names them (`PersistenceProtocol.insert_message`). The
+    # place is only a position in this interview's own copy of the guide,
+    # which a shuffle reorders and an edit between versions moves; the ids are
+    # what is the same for every interview. NULL where there is no question.
+    section_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
+    question_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
     is_introduction: Mapped[bool] = mapped_column(default=False)
     outro: Mapped[bool] = mapped_column(default=False)
     # The guide's `TimedMessage.id` on a timed message, NULL on any other:
@@ -1914,6 +1921,11 @@ class EmbeddingTable(Base):
     section: Mapped[int | None] = mapped_column(default=None)
     main_question: Mapped[int | None] = mapped_column(default=None)
     sub_question: Mapped[int | None] = mapped_column(default=None)
+    # The ids of that section and question, copied from the interview's
+    # messages there when the chunk is stored: what chunks of different
+    # interviews are compared by.
+    section_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
+    question_id: Mapped[uuid.UUID | None] = mapped_column(default=None, index=True)
 
     language: Mapped[LanguageCode] = mapped_column(LanguageType, default="EN")
     model: Mapped[str] = mapped_column()

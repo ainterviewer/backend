@@ -123,6 +123,14 @@ class Interview:
                 content=content,
                 section=section,
                 main_question=question,
+                # As the interview stores them: the ids at this place in its guide.
+                **dict(
+                    zip(
+                        ("section_id", "question_id"),
+                        self.table.interview_guide.ids_at(section, question),
+                        strict=True,
+                    )
+                ),
                 **kwargs,
             )
         )
