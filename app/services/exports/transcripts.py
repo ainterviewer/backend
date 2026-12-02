@@ -30,6 +30,7 @@ from pydantic import UUID4
 from ainterviewer.interview_guides import LikertGridItem, ListItem, RankingItem
 from ainterviewer.types import InterviewStatus, MessageRole
 
+from ...db.search.survey_answers import survey_items_by_answer
 from ...db.utils import fix_nested_columns, messages_to_dataframe, write_messages_xlsx
 from ...schemas.interviews import InterviewSummaryPublic, MessagePublic
 from ...types import ExternalParam, InterviewType
@@ -262,7 +263,7 @@ def build_view(interview: InterviewExport, tz: ZoneInfo) -> TranscriptView:
 
     turns: list[Turn] = []
     section: int | None = None
-    pending_survey: Any = None
+    answered_items = survey_items_by_answer(interview.messages)
     for message in sorted(interview.messages, key=lambda m: m.message_id):
         if message.role == MessageRole.SYSTEM or message.skipped_by_condition:
             continue
@@ -273,28 +274,22 @@ def build_view(interview: InterviewExport, tz: ZoneInfo) -> TranscriptView:
 
         is_participant = message.role == MessageRole.USER
         content = _clean(message.content.strip())
-        if is_participant and pending_survey is not None:
+        item = answered_items.get(message.message_id) if is_participant else None
+        if item is not None:
             # A structured answer is stored encoded (a grid's as JSON keyed by
             # row id); a reader wants it described.
-            content = _clean(pending_survey.describe_answer(content))
+            content = _clean(item.describe_answer(content))
         # Guide markup is the interviewer's; a participant's `<b>` is text.
         spans = markup.parse(content, markup=not is_participant)
 
         if token := markup.only_token(spans):
             turns.append(Turn(kind="token", text=token, is_participant=is_participant))
-            if is_participant:
-                pending_survey = None
             continue
 
         if note := _image_note(message):
             spans = [*spans, Span(("\n" if spans else "") + _clean(note))]
 
-        survey = None
-        if is_participant and pending_survey is not None:
-            survey = _survey_answer(pending_survey, content)
-            pending_survey = None
-        elif not is_participant:
-            pending_survey = message.survey_item
+        survey = None if item is None else _survey_answer(item, content)
 
         if not spans and survey is None:
             continue

@@ -21,7 +21,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
-from sqlalchemy import distinct, func, or_, select
+from sqlalchemy import and_, distinct, func, or_, select
 
 from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.conditions import Condition
@@ -39,13 +39,16 @@ from ainterviewer.interview_guides.survey_items import (
     TimeItem,
     split_checkbox_answer,
 )
-from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
 
 from ....db.repositories.project import render_default_guide
 from ....db.search.survey_answers import QuestionKey as AskedKey
 from ....db.search.survey_answers import (
     guide_places,
+    index_options,
+    is_answer,
+    main_question_conditions,
+    normalize_answer,
     parse_question_id,
     question_id_at,
     removed_section,
@@ -115,11 +118,9 @@ MAX_TEMPORAL_DAYS = 92
 # distribution, it is a row of gaps.
 MAX_SAMPLE_ANSWERS = 30
 
+
 # What `SurveyItem.validate_answer` would call a skip. The interview stores
 # these verbatim as the answer's content.
-_SKIP_TOKENS = {token.value for token in CustomToken}
-
-
 class _ValueCount(NamedTuple):
     """A row shaped the way `compute_histogram_buckets` expects."""
 
@@ -242,26 +243,6 @@ def _numeric_distribution(
     return buckets, stats
 
 
-def _normalize(value: str) -> str:
-    """The form two answers are compared on.
-
-    An answer arrives as the text the respondent's client submitted, which for
-    a conversational interview is not always a verbatim copy of the option:
-    `"yes"` and `"Yes"` are the same choice and have to land on the same bar,
-    or an item ends up with an authored option beside an identical-looking
-    write-in.
-    """
-    return " ".join(value.split()).casefold()
-
-
-def _index_options(options: list[str]) -> dict[str, int]:
-    """Map each option's normalized form to its position. First spelling wins."""
-    index: dict[str, int] = {}
-    for position, option in enumerate(options):
-        index.setdefault(_normalize(option), position)
-    return index
-
-
 def _categorical_counts(
     options: list[str], answers: list[_Answer], *, multi: bool
 ) -> tuple[list[CategoryCount], int, int]:
@@ -286,14 +267,14 @@ def _categorical_counts(
 
     Returns `(counts, hidden_values, hidden_answers)`.
     """
-    authored = _index_options(options)
+    authored = index_options(options)
     counts = [0] * len(options)
     by_language: list[Counter[str]] = [Counter() for _ in options]
     other: dict[str, _OtherEntry] = {}
 
     for answer in answers:
         snapshot = (
-            _index_options(answer.options)
+            index_options(answer.options)
             if answer.options and len(answer.options) == len(options)
             else None
         )
@@ -306,7 +287,7 @@ def _categorical_counts(
             else [answer.content]
         )
         for value in values:
-            normalized = _normalize(value)
+            normalized = normalize_answer(value)
             if not normalized:
                 continue
 
@@ -390,7 +371,7 @@ def _ranking_options(
     authored options; an option matching neither is left out.
     """
     ranks = item.ranked_count
-    authored = _index_options(item.options)
+    authored = index_options(item.options)
     counts = [[0] * ranks for _ in item.options]
     by_language: list[list[Counter[str]]] = [
         [Counter() for _ in range(ranks)] for _ in item.options
@@ -403,7 +384,7 @@ def _ranking_options(
             position = (
                 seen.options.index(option)
                 if same_shape
-                else authored.get(_normalize(option))
+                else authored.get(normalize_answer(option))
             )
             if position is None:
                 continue
@@ -461,7 +442,9 @@ def _list_entries(
     for answer in answers:
         given = item.parse_answer(answer.content)
         sizes.append(AnswerSample(value=float(len(given)), language=answer.language))
-        for normalized, value in {_normalize(e): e for e in reversed(given)}.items():
+        for normalized, value in {
+            normalize_answer(e): e for e in reversed(given)
+        }.items():
             entry = entries.setdefault(normalized, _OtherEntry(value.strip()))
             entry.count += 1
             entry.by_language[answer.language] += 1
@@ -812,15 +795,7 @@ def get_project_item_distributions(
                 # never put to the respondent, so it has no answer, but how
                 # often a gate closed is exactly what the condition on the card
                 # is read against.
-                (
-                    (MessageTable.role == MessageRole.ASSISTANT)
-                    & (MessageTable.section.is_not(None))
-                    & (MessageTable.main_question.is_not(None))
-                    & (func.coalesce(MessageTable.sub_question, 0) == 0)
-                    & (MessageTable.is_introduction.is_(False))
-                    & (MessageTable.outro.is_(False))
-                    & (MessageTable.can_answer.is_(True))
-                ),
+                and_(*main_question_conditions(MessageTable)),
                 # Every answer, unfiltered: which ones are answers to a main
                 # question is decided by the `message_id + 1` pairing below.
                 MessageTable.role == MessageRole.USER,
@@ -879,7 +854,7 @@ def get_project_item_distributions(
             continue
 
         content, message_type = answer
-        if message_type == MessageType.CUSTOM_TOKEN or content in _SKIP_TOKENS:
+        if not is_answer(content, message_type):
             bucket.n_skipped += 1
         else:
             # The snapshot is taken off the *question* message, so the options

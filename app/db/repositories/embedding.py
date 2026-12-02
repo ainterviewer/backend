@@ -28,7 +28,7 @@ from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session, aliased, joinedload
 
 from ainterviewer.interfaces import EmbeddingChunk
-from ainterviewer.interview_guides import Image, SurveyItem
+from ainterviewer.interview_guides import Image
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, InterviewStatus, MessageRole, MessageType
 
@@ -54,7 +54,11 @@ from ..search.keyword_query import (
     resolve_scope,
     without_code_terms,
 )
-from ..search.survey_answers import SurveyFilter, matching_interviews
+from ..search.survey_answers import (
+    SurveyFilter,
+    matching_interviews,
+    survey_items_by_answer,
+)
 from ..tables import (
     CodingTable,
     EmbeddingTable,
@@ -1726,6 +1730,7 @@ class EmbeddingRepository(BaseRepository):
                 MessageTable.sub_question,
                 MessageTable.survey_item,
                 MessageTable.skipped_by_condition,
+                MessageTable.message_id,
             )
             .where(
                 MessageTable.interview_id.in_({e.interview_id for e in wanted}),
@@ -1785,21 +1790,21 @@ class EmbeddingRepository(BaseRepository):
             # An interviewer turn's survey item is what makes the answer after
             # it a click rather than a sentence, and it is the question row that
             # carries it.
-            pending_item: SurveyItem | None = None
+            answered_items = survey_items_by_answer(group)
             for row in group:
                 respondent = MessageRole(row.role) == MessageRole.USER
-                item = row.survey_item
+                answered = answered_items.get(row.message_id) if respondent else None
                 text = row.content.strip()
-                if respondent and pending_item is not None:
+                if answered is not None:
                     # A structured answer (a grid, a list, a ranking) is stored
                     # encoded; a reader wants it described.
-                    text = pending_item.describe_answer(text).strip()
+                    text = answered.describe_answer(text).strip()
                 # Against the text as it is rendered, because that is what the
                 # offsets index into: the turn is stripped here, so marking the
                 # raw column would be off by whatever whitespace it began with.
                 side = "answer" if respondent else "question"
                 marks = match_spans(text, node, side, scope)
-                carried = (item or pending_item) if respondent else None
+                carried = (row.survey_item or answered) if respondent else None
                 rendered.append(
                     EmbeddingTurn(
                         id=row.id,
@@ -1826,7 +1831,6 @@ class EmbeddingRepository(BaseRepository):
                         sub_question=row.sub_question,
                     )
                 )
-                pending_item = None if respondent else item
 
             if embedding.kind == EmbeddingKind.MESSAGE:
                 # The probe that drew this message, and the message. Nothing

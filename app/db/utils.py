@@ -10,10 +10,9 @@ from pydantic import UUID4
 from sqlalchemy.exc import IntegrityError
 from xlsxwriter import Workbook
 
-from ainterviewer.types import MessageRole
-
 from ..schemas.interviews import MessagePublic
 from ..types import ExternalParam
+from .search.survey_answers import survey_items_by_answer
 
 
 def _json_serialize(x):
@@ -68,8 +67,8 @@ def _described_answers(messages: Sequence[MessagePublic]) -> dict[UUID4, str]:
 
     A Likert grid's answer, say, is stored as JSON keyed by row id, which
     means nothing in a spreadsheet: the rows are named only in the question's
-    survey item, on another row of the table. An answer is the participant's
-    next message after the question, in the same interview.
+    survey item, on another row of the table. Which item an answer was given
+    to is `survey_items_by_answer`'s to say.
     """
     by_interview: defaultdict[UUID4, list[MessagePublic]] = defaultdict(list)
     for message in messages:
@@ -77,20 +76,14 @@ def _described_answers(messages: Sequence[MessagePublic]) -> dict[UUID4, str]:
 
     described: dict[UUID4, str] = {}
     for thread in by_interview.values():
-        pending = None
-        for message in sorted(thread, key=lambda m: m.message_id):
-            if message.role == MessageRole.SYSTEM or message.skipped_by_condition:
-                continue
-            if message.role == MessageRole.USER:
-                if (
-                    pending is not None
-                    and (text := pending.describe_answer(message.content))
-                    != message.content
-                ):
-                    described[message.id] = text
-                pending = None
-            else:
-                pending = message.survey_item
+        items = survey_items_by_answer(thread)
+        for message in thread:
+            item = items.get(message.message_id)
+            if (
+                item is not None
+                and (text := item.describe_answer(message.content)) != message.content
+            ):
+                described[message.id] = text
     return described
 
 

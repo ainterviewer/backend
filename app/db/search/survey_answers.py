@@ -25,7 +25,7 @@ from __future__ import annotations
 import datetime
 from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
-from typing import Any, NamedTuple
+from typing import Any, NamedTuple, Protocol
 from uuid import UUID
 
 from sqlalchemy import Text, and_, cast, func, select
@@ -150,6 +150,79 @@ def has_survey_item(column):
     one reading both a JSON null and a real object honestly.
     """
     return and_(column.is_not(None), cast(column, Text) != "null")
+
+
+def main_question_conditions(question) -> list[ColumnElement[bool]]:
+    """SQL: a message is an authored main question the respondent could
+    answer. Not a probe (a follow-up the model wrote, not a variable), the
+    introduction, the outro or a statement.
+
+    A question a condition skipped past still counts: whether it was put to
+    the respondent is a separate test, because the report counts those too.
+    """
+    return [
+        question.role == MessageRole.ASSISTANT,
+        question.section.is_not(None),
+        question.main_question.is_not(None),
+        func.coalesce(question.sub_question, 0) == 0,
+        question.is_introduction.is_(False),
+        question.outro.is_(False),
+        question.can_answer.is_(True),
+    ]
+
+
+def answer_conditions(answer) -> list[ColumnElement[bool]]:
+    """SQL: a respondent message is an answer somebody gave (`is_answer`)."""
+    return [
+        answer.message_type != MessageType.CUSTOM_TOKEN,
+        func.trim(answer.content).not_in(sorted(SKIP_TOKENS)),
+        func.trim(answer.content) != "",
+    ]
+
+
+def is_answer(content: str, message_type: MessageType) -> bool:
+    """Whether a respondent message is an answer somebody gave: not a control
+    token, not a declined question (a skip token is not a value anybody
+    picked), not empty. `answer_conditions` is the same test in SQL."""
+    text = content.strip()
+    return (
+        message_type != MessageType.CUSTOM_TOKEN
+        and bool(text)
+        and (text not in SKIP_TOKENS)
+    )
+
+
+class _Turn(Protocol):
+    message_id: int
+    role: MessageRole
+    survey_item: SurveyItem | None
+    skipped_by_condition: bool
+
+
+def survey_items_by_answer(messages: Iterable[_Turn]) -> dict[int, SurveyItem]:
+    """For one interview's messages: the survey item each answer was given
+    to, by the answer's `message_id`.
+
+    An answer is the respondent message right after its question: the library
+    writes it at the question's `message_id + 1` (`Interview.receive_data`),
+    and `answer_rows` pairs them the same way in SQL. A question a condition
+    skipped past was never put to the respondent, so the message after it
+    answers something else. For whatever renders a conversation turn by turn
+    and has to describe an encoded answer (a grid's, a ranking's) as text.
+    """
+    by_id = {message.message_id: message for message in messages}
+    items: dict[int, SurveyItem] = {}
+    for message in by_id.values():
+        if (
+            message.role != MessageRole.ASSISTANT
+            or message.survey_item is None
+            or message.skipped_by_condition
+        ):
+            continue
+        answer = by_id.get(message.message_id + 1)
+        if answer is not None and answer.role == MessageRole.USER:
+            items[answer.message_id] = message.survey_item
+    return items
 
 
 def normalize_answer(value: str) -> str:
@@ -296,18 +369,10 @@ def answer_rows(
 
     conditions = [
         question.project_id == project_id,
-        question.role == MessageRole.ASSISTANT,
+        *main_question_conditions(question),
         has_survey_item(question.survey_item),
-        question.section.is_not(None),
-        question.main_question.is_not(None),
-        func.coalesce(question.sub_question, 0) == 0,
-        question.is_introduction.is_(False),
-        question.outro.is_(False),
-        question.can_answer.is_(True),
         question.skipped_by_condition.is_(False),
-        answer.message_type != MessageType.CUSTOM_TOKEN,
-        func.trim(answer.content).not_in(sorted(SKIP_TOKENS)),
-        func.trim(answer.content) != "",
+        *answer_conditions(answer),
     ]
     if interview_ids is not None:
         if not interview_ids:
@@ -373,11 +438,8 @@ def asked_questions(
     place it was asked at: what `guide_places` orders removed questions by."""
     conditions = [
         MessageTable.project_id == project_id,
-        MessageTable.role == MessageRole.ASSISTANT,
+        *main_question_conditions(MessageTable),
         has_survey_item(MessageTable.survey_item),
-        MessageTable.section.is_not(None),
-        MessageTable.main_question.is_not(None),
-        func.coalesce(MessageTable.sub_question, 0) == 0,
     ]
     if not include_synthetic:
         conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
