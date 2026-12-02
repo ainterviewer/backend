@@ -42,7 +42,7 @@ from ainterviewer.interview_guides.survey_items import (
 from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
 
 from ....db.repositories.project import render_default_guide
-from ....db.search.places import NO_LONGER_IN_THE_GUIDE, project_places
+from ....db.search.places import NO_LONGER_IN_THE_GUIDE, Coordinate, project_places
 from ....db.search.survey_answers import (
     index_options,
     is_answer,
@@ -119,9 +119,6 @@ class _ValueCount(NamedTuple):
 
     value: float
     count: int
-
-
-QuestionKey = tuple[int, int]
 
 
 class _Answer(NamedTuple):
@@ -809,15 +806,14 @@ def get_project_item_distributions(
     default_guide = render_default_guide(session, project_id)
     places = project_places(session, project_id, default_guide)
 
-    collected: dict[QuestionKey, _Collected] = defaultdict(_Collected)
+    # By question while counting; by place only for the response.
+    by_question: dict[UUID, _Collected] = defaultdict(_Collected)
 
     for row in rows:
-        if row.role != MessageRole.ASSISTANT:
+        # A question message with no id answers no question of the guide.
+        if row.role != MessageRole.ASSISTANT or row.question_id is None:
             continue
-        key: QuestionKey = places.question(
-            row.question_id, row.section, row.main_question
-        )
-        bucket = collected[key]
+        bucket = by_question[row.question_id]
 
         if row.skipped_by_condition:
             # Written to the transcript so the guide's shape survives there,
@@ -858,7 +854,7 @@ def get_project_item_distributions(
     # reached still gets a (empty) chart and the sections can be labelled.
     sections: list[GuideSection] = []
     authored: dict[
-        QuestionKey, tuple[str, SurveyItem | None, bool, list[Condition]]
+        Coordinate, tuple[str, SurveyItem | None, bool, list[Condition]]
     ] = {}
 
     if default_guide is not None:
@@ -880,6 +876,8 @@ def get_project_item_distributions(
                 )
 
     firings = _condition_firings(session, project_id, interviews)
+
+    collected = {places.of(key): bucket for key, bucket in by_question.items()}
 
     # Union, not replacement: the guide above is the current editable draft,
     # while these interviews ran against per-interview snapshots taken when

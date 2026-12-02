@@ -18,7 +18,6 @@ from ...schemas.analysis import (
 )
 from ...schemas.interviews import MessagePublic
 from ...types import DEFAULT_PALETTE, CodeKind, Scope
-from ..search.places import project_places
 from ..tables import (
     CodeTable,
     CodingTable,
@@ -29,7 +28,6 @@ from ..tables import (
 from .base import BaseRepository
 from .errors import CodebookError, CodingError, CommentThreadError
 from .permissions import can_moderate_project
-from .project import render_default_guide
 
 
 class AnalysisRepository(BaseRepository):
@@ -401,27 +399,12 @@ class AnalysisRepository(BaseRepository):
                     )
         return statement
 
-    def _apply_questions_filter(
-        self,
-        statement,
-        project_id: UUID4,
-        questions: list[tuple[int, int]] | None,
-    ):
-        """Keep the messages asked or answered under these questions, named
-        by their place in the current guide.
-
-        Compared by question id, not by the position on the message: that is
-        a place in its interview's own copy of the guide, which a shuffle or
-        an edit between versions moves (see `app/db/search/places.py`).
-        """
-        if not questions:
+    def _apply_questions_filter(self, statement, question_ids: set[UUID4] | None):
+        """Keep the messages asked or answered under these questions (by id;
+        a request names them by place, which its route turns into ids)."""
+        if question_ids is None:
             return statement
-        places = project_places(
-            self.session, project_id, render_default_guide(self.session, project_id)
-        )
-        return statement.where(
-            MessageTable.question_id.in_(places.question_ids(questions))
-        )
+        return statement.where(MessageTable.question_id.in_(question_ids))
 
     def _load_context(
         self,
@@ -505,7 +488,7 @@ class AnalysisRepository(BaseRepository):
         search_text: str | None = None,
         exact_match: bool = False,
         case_sensitive: bool = False,
-        questions: list[tuple[int, int]] | None = None,
+        question_ids: set[UUID4] | None = None,
     ) -> int:
         statement = select(func.count(distinct(MessageTable.id))).where(
             MessageTable.project_id == project_id
@@ -519,7 +502,7 @@ class AnalysisRepository(BaseRepository):
         statement = self._apply_search_filter(
             statement, search_text, exact_match, case_sensitive
         )
-        statement = self._apply_questions_filter(statement, project_id, questions)
+        statement = self._apply_questions_filter(statement, question_ids)
         return self.session.execute(statement).scalar_one()
 
     def get_filtered_messages(
@@ -534,7 +517,7 @@ class AnalysisRepository(BaseRepository):
         search_text: str | None = None,
         exact_match: bool = False,
         case_sensitive: bool = False,
-        questions: list[tuple[int, int]] | None = None,
+        question_ids: set[UUID4] | None = None,
     ) -> list[MessagePublic]:
         statement = select(MessageTable).where(MessageTable.project_id == project_id)
 
@@ -546,7 +529,7 @@ class AnalysisRepository(BaseRepository):
         statement = self._apply_search_filter(
             statement, search_text, exact_match, case_sensitive
         )
-        statement = self._apply_questions_filter(statement, project_id, questions)
+        statement = self._apply_questions_filter(statement, question_ids)
         statement = self._load_context(
             statement, context_before, context_after, include_previous_on_user
         )

@@ -148,7 +148,7 @@ def test_rewording_a_row_is_not_major():
 def test_a_grid_is_not_a_cohort_filter_value():
     row = AnswerRow(
         interview_id=uuid.UUID(int=0),
-        coordinate=(0, 0),
+        question_id=uuid.UUID(int=1),
         content=_item().encode_answer({ROWS[0].id: "Neutral"}),
         item=_item(),
         language="EN",

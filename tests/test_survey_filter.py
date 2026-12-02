@@ -14,7 +14,7 @@ import uuid
 
 import pytest
 from fastapi import HTTPException
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import (
@@ -33,7 +33,8 @@ from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, MessageRole, MessageType
 from app.api.dashboard.analysis.embeddings import _parse_survey, survey_facets
 from app.db.repositories.embedding import EmbeddingFilters, EmbeddingRepository
-from app.db.repositories.project import render_default_guide
+from app.db.repositories.project import ProjectRepository, render_default_guide
+from app.db.search.places import guide_places
 from app.db.search.survey_answers import (
     OptionValue,
     Range,
@@ -61,12 +62,54 @@ AGE = NumberItem()
 STARTED = DateItem()
 
 
+#: Stable ids for the project's guide, so its questions keep theirs when a
+#: test rewrites their wording (`guide`).
+IDS = uuid.UUID("0b8e8b4e-5d0c-4f0a-9f43-8a1d2b8f6a10")
+
+
+def _rendered(*items) -> InterviewGuide:
+    """Three sections of four questions, the first ones of section 1 being
+    `items` (prompt, survey item) and the rest plain."""
+    authored = dict(enumerate(items))
+    return InterviewGuide(
+        question_sections=[
+            QuestionSection(
+                id=uuid.uuid5(IDS, f"section {s}"),
+                description=f"Section {s + 1}",
+                questions=[
+                    Question(
+                        id=uuid.uuid5(IDS, f"question {s}.{q}"),
+                        main_question=prompt,
+                        survey_item=item,
+                    )
+                    for q in range(4)
+                    for prompt, item in [
+                        authored.get(q, (f"Question {s + 1}.{q + 1}", None))
+                        if s == 0
+                        else (f"Question {s + 1}.{q + 1}", None)
+                    ]
+                ],
+            )
+            for s in range(3)
+        ]
+    )
+
+
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
     register_regexp(engine)
     Base.metadata.create_all(engine)
     with Session(engine) as session:
+        session.add(
+            ProjectContentTable(
+                project_id=PROJECT,
+                languages=["EN"],
+                default_language="EN",
+                guide=LocalizedInterviewGuide.from_rendered({"EN": _rendered()}, "EN"),
+            )
+        )
+        session.flush()
         yield session
 
 
@@ -78,7 +121,9 @@ class Builder:
         self.interview = InterviewTable(
             id=uuid.uuid4(),
             project_id=PROJECT,
-            interview_guide=InterviewGuide(),
+            # The interview runs the project's guide, as it stands now.
+            interview_guide=interview_kwargs.pop("interview_guide", None)
+            or render_default_guide(session, PROJECT),
             **{"type": InterviewType.DISTRIBUTED, **interview_kwargs},
         )
         session.add(self.interview)
@@ -96,6 +141,14 @@ class Builder:
             section=section,
             main_question=question,
             message_type=kwargs.pop("message_type", MessageType.TEXT),
+            # As the interview stores them: the ids at this place in its guide.
+            **dict(
+                zip(
+                    ("section_id", "question_id"),
+                    self.interview.interview_guide.ids_at(section, question),
+                    strict=True,
+                )
+            ),
             **kwargs,
         )
         self.session.add(message)
@@ -111,7 +164,29 @@ def survey(values=None, ranges=None):
     return SurveyFilter(values=values or {}, ranges=ranges or {})
 
 
+def by_question(session, filter_: SurveyFilter | None) -> SurveyFilter | None:
+    """A filter written by place in the guide, as the API turns it into the
+    questions there (`_parse_survey`)."""
+    if filter_ is None:
+        return None
+    places = ProjectRepository(session).places(PROJECT)
+
+    def key(coordinate):
+        if isinstance(coordinate, uuid.UUID):
+            return coordinate  # already a question, parsed as the API does
+        question_id = places.key_at(coordinate)
+        assert question_id is not None, coordinate
+        return question_id
+
+    return SurveyFilter(
+        values={key(c): v for c, v in filter_.values.items()},
+        ranges={key(c): r for c, r in filter_.ranges.items()},
+    )
+
+
 def browse(session, **filters):
+    if "survey" in filters:
+        filters["survey"] = by_question(session, filters["survey"])
     return EmbeddingRepository(session).browse(
         project_id=PROJECT,
         kind=EmbeddingKind.QA_PAIR,
@@ -122,8 +197,9 @@ def browse(session, **filters):
 
 
 def matching(session, filter_, **kwargs):
-    guide = render_default_guide(session, PROJECT)
-    return matching_interviews(session, PROJECT, guide, filter_, **kwargs)
+    survey = by_question(session, filter_)
+    assert survey is not None
+    return matching_interviews(session, PROJECT, survey, **kwargs)
 
 
 def respondent(session, gender, answer="It has been a long year.", **interview_kwargs):
@@ -235,7 +311,7 @@ class TestCheckboxes:
         builder.exchange("How do you travel?", "Bike, Bus", survey_item=TRANSPORT)
         session.flush()
 
-        rows = answer_rows(session, PROJECT, None)
+        rows = answer_rows(session, PROJECT)
         assert values_of(rows[0]) == [OptionValue(0), OptionValue(1)]
 
     def test_it_matches_on_any_of_them(self, session):
@@ -309,7 +385,7 @@ class TestWhichAnswersCount:
         )
         session.flush()
 
-        assert answer_rows(session, PROJECT, None) == []
+        assert answer_rows(session, PROJECT) == []
 
     def test_a_question_a_condition_skipped_past_is_not_asked(self, session):
         """It was written to the transcript but never put to the respondent, so
@@ -324,7 +400,7 @@ class TestWhichAnswersCount:
         builder.say(MessageRole.USER, "Male")
         session.flush()
 
-        assert answer_rows(session, PROJECT, None) == []
+        assert answer_rows(session, PROJECT) == []
 
     def test_a_probe_is_not_a_variable(self, session):
         """Only authored main questions are cohort variables: a follow-up is
@@ -335,37 +411,25 @@ class TestWhichAnswersCount:
         )
         session.flush()
 
-        assert answer_rows(session, PROJECT, None) == []
+        assert answer_rows(session, PROJECT) == []
 
     def test_a_free_text_question_offers_nothing_to_filter_by(self, session):
         builder = Builder(session)
         builder.exchange("How has the year been?", "Long.")
         session.flush()
 
-        assert answer_rows(session, PROJECT, None) == []
+        assert answer_rows(session, PROJECT) == []
 
 
 def guide(session, *items):
-    """Content holding one section of survey questions, in English."""
-    rendered = InterviewGuide(
-        question_sections=[
-            QuestionSection(
-                description="About you",
-                questions=[
-                    Question(main_question=prompt, survey_item=item)
-                    for prompt, item in items
-                ],
-            )
-        ]
+    """The project's guide with `items` as the first questions of section 1."""
+    content = session.execute(
+        select(ProjectContentTable).where(ProjectContentTable.project_id == PROJECT)
+    ).scalar_one()
+    content.guide = LocalizedInterviewGuide.from_rendered(
+        {"EN": _rendered(*items)}, "EN"
     )
-    session.add(
-        ProjectContentTable(
-            project_id=PROJECT,
-            languages=["EN"],
-            default_language="EN",
-            guide=LocalizedInterviewGuide.from_rendered({"EN": rendered}, "EN"),
-        )
-    )
+    session.flush()
 
 
 class TestFacets:
@@ -401,12 +465,17 @@ class TestFacets:
 
     def test_a_question_the_guide_no_longer_has_keeps_its_own_options(self, session):
         """The answers are still answers. Labelling them from a draft that no
-        longer describes them would put a word in a respondent's mouth."""
-        respondent(session, "Female")
+        longer describes them would put a word in a respondent's mouth: they
+        keep the wording they were asked with."""
+        older = render_default_guide(session, PROJECT)
+        assert older is not None
+        older.question_sections[0].questions[0].id = uuid.uuid4()
+        respondent(session, "Female", interview_guide=older)
         session.flush()
 
         [facet] = self.facets(session).items
-        assert facet.question == ""
+        assert facet.question == "What is your gender?"
+        assert (facet.section, facet.main_question) == (3, 0)
         assert [value.label for value in facet.values] == [
             "Female",
             "Male",
@@ -456,46 +525,64 @@ class TestFacets:
         assert self.facets(session).items == []
 
 
+#: Where the questions of the project's guide stand, for parsing a filter.
+PLACES = guide_places(_rendered())
+
+
+def at(coordinate):
+    """The question at a place in the project's guide."""
+    return PLACES.key_at(coordinate)
+
+
+def parse(values, ranges):
+    return _parse_survey(values, ranges, PLACES)
+
+
 class TestParsingTheWireFormat:
     """The filter as it arrives on a URL. A malformed one is a 400 naming the
     problem rather than a filter for something other than what was asked."""
 
     def test_an_option_is_named_by_position(self):
-        assert _parse_survey(["0,2=option:1"], None) == SurveyFilter(
-            values={(0, 2): (OptionValue(1),)}, ranges={}
+        assert parse(["0,2=option:1"], None) == SurveyFilter(
+            values={at((0, 2)): (OptionValue(1),)}, ranges={}
         )
 
     def test_a_write_in_is_named_by_its_text(self):
-        assert _parse_survey(["0,2=text:Kayaking"], None) == SurveyFilter(
-            values={(0, 2): (TextValue("kayaking"),)}, ranges={}
+        assert parse(["0,2=text:Kayaking"], None) == SurveyFilter(
+            values={at((0, 2)): (TextValue("kayaking"),)}, ranges={}
         )
 
     def test_values_of_one_item_gather_together(self):
-        parsed = _parse_survey(["0,2=option:1", "0,2=option:0"], None)
+        parsed = parse(["0,2=option:1", "0,2=option:0"], None)
         assert parsed is not None
-        assert parsed.values == {(0, 2): (OptionValue(1), OptionValue(0))}
+        assert parsed.values == {at((0, 2)): (OptionValue(1), OptionValue(0))}
 
     def test_a_value_holding_an_equals_sign_survives(self):
         """Split on the first `=`, which no guide coordinate can contain."""
-        parsed = _parse_survey(["0,2=text:a=b"], None)
+        parsed = parse(["0,2=text:a=b"], None)
         assert parsed is not None
-        assert parsed.values == {(0, 2): (TextValue("a=b"),)}
+        assert parsed.values == {at((0, 2)): (TextValue("a=b"),)}
 
     def test_a_range_may_have_an_open_end(self):
-        assert _parse_survey(None, ["0,3=25.."]) == SurveyFilter(
-            values={}, ranges={(0, 3): Range(low="25", high=None)}
+        assert parse(None, ["0,3=25.."]) == SurveyFilter(
+            values={}, ranges={at((0, 3)): Range(low="25", high=None)}
         )
 
     def test_a_time_range_is_not_confused_by_its_colons(self):
-        parsed = _parse_survey(None, ["0,3=09:00..17:00"])
+        parsed = parse(None, ["0,3=09:00..17:00"])
         assert parsed is not None
-        assert parsed.ranges == {(0, 3): Range(low="09:00", high="17:00")}
+        assert parsed.ranges == {at((0, 3)): Range(low="09:00", high="17:00")}
 
     def test_a_range_open_at_both_ends_asks_for_nothing(self):
-        assert _parse_survey(None, ["0,3=.."]) is None
+        assert parse(None, ["0,3=.."]) is None
 
     def test_nothing_asked_for_is_no_filter(self):
-        assert _parse_survey(None, None) is None
+        assert parse(None, None) is None
+
+    def test_a_place_with_no_question_is_rejected(self):
+        with pytest.raises(HTTPException) as raised:
+            parse(["5,0=option:1"], None)
+        assert raised.value.status_code == 400
 
     @pytest.mark.parametrize(
         "values,ranges",
@@ -510,7 +597,7 @@ class TestParsingTheWireFormat:
     )
     def test_a_malformed_filter_is_rejected_by_name(self, values, ranges):
         with pytest.raises(HTTPException) as raised:
-            _parse_survey(values, ranges)
+            parse(values, ranges)
         assert raised.value.status_code == 400
 
 
@@ -524,7 +611,9 @@ class TestFacetCohorts:
     """
 
     def facets(self, session, scope=None, survey=None, include_synthetic=False):
-        return survey_facets(session, PROJECT, include_synthetic, scope, survey).items
+        return survey_facets(
+            session, PROJECT, include_synthetic, scope, by_question(session, survey)
+        ).items
 
     def scope(self, session, **filters):
         return EmbeddingRepository(session).interviews_in_scope(
@@ -556,7 +645,7 @@ class TestFacetCohorts:
         respondent(session, "Male")
         session.flush()
 
-        chosen = survey(values={(0, 0): (OptionValue(index=1),)})
+        chosen = survey(values={at((0, 0)): (OptionValue(index=1),)})
         [facet] = self.facets(session, scope=self.scope(session), survey=chosen)
 
         assert self.counts(facet) == {"Female": 1, "Male": 1, "Non-binary": 0}
@@ -577,7 +666,7 @@ class TestFacetCohorts:
             )
         session.flush()
 
-        chosen = survey(values={(0, 0): (OptionValue(index=1),)})
+        chosen = survey(values={at((0, 0)): (OptionValue(index=1),)})
         gender, travel = self.facets(session, scope=self.scope(session), survey=chosen)
 
         assert self.counts(gender) == {"Female": 1, "Male": 2, "Non-binary": 0}
@@ -616,7 +705,7 @@ class TestFacetCohorts:
         respondent(session, "Male", status="completed")
         session.flush()
 
-        chosen = survey(values={(0, 0): (OptionValue(index=1),)})
+        chosen = survey(values={at((0, 0)): (OptionValue(index=1),)})
         # As `read_survey_facets` composes it: every filter but the survey one.
         scope = self.scope(session, status="completed")
         [facet] = self.facets(session, scope=scope, survey=chosen)

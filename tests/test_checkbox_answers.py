@@ -11,7 +11,7 @@ from app.db.search.survey_answers import AnswerRow, OptionValue, TextValue, valu
 def _checkbox(content: str, options: list[str]) -> AnswerRow:
     return AnswerRow(
         interview_id=uuid.UUID(int=0),
-        coordinate=(0, 0),
+        question_id=uuid.UUID(int=1),
         content=content,
         item=CheckboxItem(options=options, with_other=True),
         language="EN",

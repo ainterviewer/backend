@@ -54,7 +54,7 @@ from ..search.keyword_query import (
     resolve_scope,
     without_code_terms,
 )
-from ..search.places import Places, project_places
+from ..search.places import Places, QuestionSelection
 from ..search.survey_answers import (
     SurveyFilter,
     matching_interviews,
@@ -68,7 +68,6 @@ from ..tables import (
     ProjectParticipantTable,
 )
 from .base import BaseRepository
-from .project import render_default_guide
 
 # Stored vectors are raw little-endian float32, `dim` of them. They are L2
 # normalised by the embedding server, so a dot product *is* the cosine
@@ -113,7 +112,7 @@ class EmbeddingFilters:
     #: SECTION has a section and no question, an INTERVIEW has neither -- so
     #: there the selection is read as containment rather than as equality. See
     #: :meth:`EmbeddingRepository._question_condition`.
-    questions: list[tuple[int, int]] | None = None
+    questions: QuestionSelection | None = None
     #: Restrict to chunks whose underlying respondent messages contain this
     #: text. Always evaluated against ``message.content`` rather than against
     #: the stored chunk text, so it means the same thing on an embedded project
@@ -371,10 +370,6 @@ class EmbeddingRepository(BaseRepository):
         # The project's codebook, read once if a `code:` term needs it and not
         # at all otherwise. Same lifetime and same reasoning as the cache above.
         self._code_index: dict[UUID, CodeIndex] = {}
-        # Where the project's questions stand in its current guide, read once
-        # per request: the question filter selects by them and every position
-        # sent back is placed by them.
-        self._places_cache: dict[UUID, Places] = {}
 
     # ------------------------------------------------------------------ #
     # Keys                                                               #
@@ -1004,15 +999,6 @@ class EmbeddingRepository(BaseRepository):
     #: UUID so the same chunk keeps the same id across processes and restarts.
     BROWSE_NAMESPACE = UUID("6f2a1c7e-0b3d-4f5a-9c8e-1d2b3a4c5d6e")
 
-    def places(self, project_id: UUID) -> Places:
-        """The project's questions placed in its current guide
-        (`app/db/search/places.py`)."""
-        if project_id not in self._places_cache:
-            self._places_cache[project_id] = project_places(
-                self.session, project_id, render_default_guide(self.session, project_id)
-            )
-        return self._places_cache[project_id]
-
     def _survey_interviews(
         self, project_id: UUID, filters: EmbeddingFilters
     ) -> set[UUID] | None:
@@ -1031,7 +1017,6 @@ class EmbeddingRepository(BaseRepository):
             self._survey_cache[key] = matching_interviews(
                 self.session,
                 project_id,
-                render_default_guide(self.session, project_id),
                 filters.survey,
                 include_synthetic=filters.include_synthetic,
             )
@@ -1100,16 +1085,13 @@ class EmbeddingRepository(BaseRepository):
         one of its messages does. This is that behaviour restated for the rows
         that are already grouped.
         """
-        if not filters.questions:
+        if filters.questions is None:
             return None
 
-        places = self.places(project_id)
         if kind == EmbeddingKind.SECTION:
-            return EmbeddingTable.section_id.in_(
-                places.section_ids({section for section, _ in filters.questions})
-            )
+            return EmbeddingTable.section_id.in_(filters.questions.section_ids)
 
-        question_ids = places.question_ids(filters.questions)
+        question_ids = filters.questions.question_ids
         if kind == EmbeddingKind.INTERVIEW:
             return EmbeddingTable.interview_id.in_(
                 select(MessageTable.interview_id).where(
@@ -1193,11 +1175,9 @@ class EmbeddingRepository(BaseRepository):
         if filters.main_answers_only and kind == EmbeddingKind.MESSAGE:
             message_scope.append(source.c.sub_question == 0)
 
-        if filters.questions:
+        if filters.questions is not None:
             message_scope.append(
-                source.c.question_id.in_(
-                    self.places(project_id).question_ids(filters.questions)
-                )
+                source.c.question_id.in_(filters.questions.question_ids)
             )
 
         # The coverage filter, asked of the chunk rather than of a message.
@@ -1851,7 +1831,7 @@ class EmbeddingRepository(BaseRepository):
                 carried = (row.survey_item or answered) if respondent else None
                 # Placed in the current guide, which the card labels turns from.
                 placed_section, placed_question = places.place(
-                    row.section_id, row.question_id, row.section, row.main_question
+                    row.section_id, row.question_id
                 )
                 rendered.append(
                     EmbeddingTurn(
@@ -1927,6 +1907,8 @@ class EmbeddingRepository(BaseRepository):
         interview_id: UUID,
         keyword: str | None = None,
         keyword_scope: Scope = "answer",
+        *,
+        places: Places,
     ) -> list[TranscriptTurn]:
         """One interview, whole, as speaker turns with the keyword marked.
 
@@ -1943,6 +1925,9 @@ class EmbeddingRepository(BaseRepository):
         authorised for the project, not for the interview, so an interview
         belonging to another project has to read as absent rather than as
         forbidden.
+
+        Each turn's position is placed in the current guide by `places`
+        (`ProjectRepository.places`), as `turns_for` places a chunk's.
 
         Raises `NoResultFound` where the interview is not this project's.
         """
@@ -1978,7 +1963,6 @@ class EmbeddingRepository(BaseRepository):
         ).all()
 
         node = parse(keyword) if keyword and keyword.strip() else None
-        places = self.places(project_id)
 
         turns: list[TranscriptTurn] = []
         # The item is stored on the interviewer's message and read on the
@@ -2003,9 +1987,7 @@ class EmbeddingRepository(BaseRepository):
             )
             image = row.image if isinstance(row.image, Image) else None
             # Placed in the current guide, which the page labels turns from.
-            section, main_question = places.place(
-                row.section_id, row.question_id, row.section, row.main_question
-            )
+            section, main_question = places.place(row.section_id, row.question_id)
             turns.append(
                 TranscriptTurn(
                     id=row.id,
@@ -2269,6 +2251,7 @@ class EmbeddingRepository(BaseRepository):
         kind: EmbeddingKind = EmbeddingKind.QA_PAIR,
         task: EmbeddingTask = EmbeddingTask.DOCUMENT,
         filters: EmbeddingFilters | None = None,
+        places: Places,
     ) -> tuple[list[UUID], np.ndarray, list[ChunkCoordinates]]:
         """Every vector in scope, stacked, with each one's coordinates. The
         input to clustering.
@@ -2278,7 +2261,9 @@ class EmbeddingRepository(BaseRepository):
         cluster is from being just that group, and to centre it out -- and
         because the same scatter can then be coloured by the guide instead of by
         what clustering found, which is the comparison that says whether a
-        cluster is a theme or just scaffolding.
+        cluster is a theme or just scaffolding. They are placed in the current
+        guide by `places` (`ProjectRepository.places`), for the question axis
+        groups chunks of different interviews.
         """
         statement = self._candidate_statement(
             project_id=project_id,
@@ -2295,7 +2280,6 @@ class EmbeddingRepository(BaseRepository):
         )
 
         rows = self.session.execute(statement).all()
-        places = self.places(project_id)
 
         if not rows:
             return [], np.empty((0, 0), dtype=VECTOR_DTYPE), []
@@ -2311,9 +2295,7 @@ class EmbeddingRepository(BaseRepository):
             # different interviews, and their own positions are places in
             # their own copies of the guide.
             [
-                ChunkCoordinates(
-                    *places.place(row[6], row[7], row[2], row[3]), row[4], str(row[5])
-                )
+                ChunkCoordinates(*places.place(row[6], row[7]), row[4], str(row[5]))
                 for row in rows
             ],
         )

@@ -820,20 +820,24 @@ instead, on `message` and `embedding`: the ids at that place in that copy.
   (`ids_at`). Revision `b160338eee25` added them and filled them in from each
   interview's guide; `f0d3732761e4` first gave copies from before content
   versions the project's ids.
-- **Positions on the wire mean the current guide.** The dashboard builds its
-  filters from the guide and labels cards from it, so a position going either
-  way is a place in the current guide. `Places` (`app/db/search/places.py`,
-  `project_places`, `EmbeddingRepository.places`) translates: the question
-  filters select by `question_ids(...)` of the places asked for, and every
-  position sent back is `place(...)`d -- `EmbeddingSearchHit.from_hit` and
-  `turns_for` take `places` as a required argument so none goes out raw. A
-  question the guide no longer has sits in one more section after its last
-  (`NO_LONGER_IN_THE_GUIDE`), numbered project-wide, so it never takes a
-  current question's place.
-- `answer_rows` returns placed rows; the report, the survey filter and facets,
-  the clustering axes and the survey responses export all build on these.
-  Keep a row's own position for anything *within* one interview (pairing a
-  question with its answer, grouping a chunk's turns): there it is consistent.
+- **Positions on the wire mean the current guide, and only there.** The
+  dashboard builds its filters from the guide and labels cards from it, so a
+  position going either way is a place in the current guide. `Places`
+  (`app/db/search/places.py`; `project_places`, `ProjectRepository.places`)
+  is the one translation, at the edges: a request's places become questions
+  (`embedding_filters` builds a `QuestionSelection` and a `SurveyFilter` keyed
+  by question id; a place with no question in a survey filter is a 400), and
+  a response's questions become places (`of`, `place`;
+  `EmbeddingSearchHit.from_hit`, `turns_for`, `transcript` and `vectors_for`
+  take `places` as a required argument so none goes out raw). Between the
+  edges everything -- the filters, the report's counts, the facets, the
+  export's columns -- is keyed by question id. A question the guide no longer has sits in one more
+  section after its last (`NO_LONGER_IN_THE_GUIDE`), numbered project-wide,
+  so it never takes a current question's place. A row with no question id
+  answers no question of the guide and is left out of all of it.
+- A row's own position is for anything *within* one interview (pairing a
+  question with its answer, grouping a chunk's turns, resuming): there it is
+  consistent. Nothing compares it across interviews.
 
 ### Content versions: draft, published, revision
 

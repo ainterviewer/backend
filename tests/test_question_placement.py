@@ -25,7 +25,7 @@ from app.api.dashboard.analysis.embeddings import survey_facets
 from app.api.dashboard.analysis.report import get_project_item_distributions
 from app.db.crud import InterviewDataBase
 from app.db.repositories.project import render_default_guide
-from app.db.search.places import NO_LONGER_IN_THE_GUIDE, guide_places
+from app.db.search.places import NO_LONGER_IN_THE_GUIDE, guide_places, project_places
 from app.db.search.survey_answers import (
     OptionValue,
     SurveyFilter,
@@ -147,37 +147,51 @@ def test_guide_places():
         question_sections=[QuestionSection(description="", questions=[gender, travel])]
     )
     old, older = uuid.uuid4(), uuid.uuid4()
-    places = guide_places(
-        guide,
-        [
-            (travel.id, (0, 0)),
-            (old, (0, 3)),
-            (older, (0, 1)),
-            # No id recorded: placed where it was asked.
-            ((2, 5), (2, 5)),
-        ],
-    )
-    assert places.question(gender.id, 9, 9) == (0, 0)
-    assert places.question(travel.id, 0, 0) == (0, 1)
+    places = guide_places(guide, [(travel.id, (0, 0)), (old, (0, 3)), (older, (0, 1))])
+    assert places.of(gender.id) == (0, 0)
+    assert places.of(travel.id) == (0, 1)
     # After the guide's one section, in the order they were asked.
-    assert places.question(older, 0, 1) == (1, 0)
-    assert places.question(old, 0, 3) == (1, 1)
-    # No id: where it was asked.
-    assert places.question(None, 2, 5) == (2, 5)
-    assert places.question_ids([(0, 1), (1, 1)]) == {travel.id, old}
+    assert places.of(older) == (1, 0)
+    assert places.of(old) == (1, 1)
+    # And back: what a request names by place.
+    assert places.key_at((0, 1)) == travel.id
+    assert places.key_at((5, 5)) is None
+    assert places.question_ids([(0, 1), (1, 1), (5, 5)]) == {travel.id, old}
+    # A row with no question id has no place; one with a section id, its
+    # section's.
+    assert places.place(None, None) == (None, None)
+    assert places.place(guide.question_sections[0].id, None) == (0, None)
+
+
+def test_questions_the_snapshot_has_not_seen_get_places_of_their_own():
+    # Asked for the first time after the places were read: neither in the
+    # guide nor among what the project was seen asking.
+    question = _question("t", TRANSPORT)
+    guide = InterviewGuide(
+        question_sections=[QuestionSection(description="", questions=[question])]
+    )
+    removed, new, newer = uuid.uuid4(), uuid.uuid4(), uuid.uuid4()
+    places = guide_places(guide, [(removed, (0, 3))])
+    assert places.of(removed) == (1, 0)
+
+    first, second = places.of(new), places.of(newer)
+    assert first != second
+    assert {first, second}.isdisjoint({places.of(question.id), places.of(removed)})
+    # The same place each time it is asked for, and found there again.
+    assert places.of(new) == first
+    assert places.key_at(first) == new
+    assert places.key_at(second) == newer
 
 
 def test_a_shuffled_interview_is_filtered_by_the_question_it_answered(session):
     in_order = _interview(session, _current(session), ["Male", "Bike"])
     shuffled = _interview(session, _shuffled(session), ["Bus", "Male"])
 
-    men = SurveyFilter(values={(0, 0): (OptionValue(1),)}, ranges={})
-    assert matching_interviews(session, PROJECT, _current(session), men) == {
-        in_order,
-        shuffled,
-    }
-    bus = SurveyFilter(values={(0, 1): (OptionValue(1),)}, ranges={})
-    assert matching_interviews(session, PROJECT, _current(session), bus) == {shuffled}
+    gender, travel = (q.id for q in _current(session).question_sections[0].questions)
+    men = SurveyFilter(values={gender: (OptionValue(1),)}, ranges={})
+    assert matching_interviews(session, PROJECT, men) == {in_order, shuffled}
+    bus = SurveyFilter(values={travel: (OptionValue(1),)}, ranges={})
+    assert matching_interviews(session, PROJECT, bus) == {shuffled}
 
 
 def test_facets_count_a_shuffled_interview_under_its_question(session):
@@ -195,8 +209,9 @@ def test_a_removed_question_is_placed_after_the_guide(session):
     _interview(session, _current(session), ["Male", "Bike"])
     _interview(session, _with_removed(session), ["Female", "Dog"])
 
-    rows = answer_rows(session, PROJECT, _current(session))
-    assert sorted((row.coordinate, row.content) for row in rows) == [
+    places = project_places(session, PROJECT, _current(session))
+    rows = answer_rows(session, PROJECT)
+    assert sorted((places.of(row.question_id), row.content) for row in rows) == [
         ((0, 0), "Female"),
         ((0, 0), "Male"),
         ((0, 1), "Bike"),

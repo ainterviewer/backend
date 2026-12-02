@@ -288,15 +288,13 @@ class EmbeddingSearchHit(Schema):
         would drift from it card by card.
 
         Its position is sent placed in the project's current guide by `places`
-        (`EmbeddingRepository.places`): the row's own is a place in its
+        (`ProjectRepository.places`): the row's own is a place in its
         interview's copy of the guide, and the page labels it from the current
         one. Required, so that no caller sends a raw position by omission.
         """
         section, main_question = places.place(
             getattr(embedding, "section_id", None),
             getattr(embedding, "question_id", None),
-            embedding.section,
-            embedding.main_question,
         )
         interview = embedding.interview
         project_participant = interview.project_participant if interview else None

@@ -31,7 +31,7 @@ from app.db.repositories.embedding import (
     EmbeddingRepository,
     encode_vector,
 )
-from app.db.repositories.project import render_default_guide
+from app.db.repositories.project import ProjectRepository, render_default_guide
 from app.db.search.keyword_query import KeywordQueryError
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import (
@@ -144,7 +144,15 @@ def chunk_ids(interview: InterviewTable, section, question) -> dict:
     return {"section_id": section_id, "question_id": question_id}
 
 
+def selection(session, questions):
+    """Questions picked by place in the guide, as the API turns them into
+    what rows carry (`embedding_filters`)."""
+    return ProjectRepository(session).places(PROJECT).selection(questions)
+
+
 def browse(session, kind, *, order=None, group_by=None, **filters):
+    if "questions" in filters:
+        filters["questions"] = selection(session, filters["questions"])
     return EmbeddingRepository(session).browse(
         project_id=PROJECT,
         kind=kind,
@@ -415,7 +423,7 @@ class TestKeywordScope:
         turns = EmbeddingRepository(corpus).turns_for(
             page.units,
             EmbeddingFilters(keyword="stress", keyword_scope="question"),
-            places=EmbeddingRepository(corpus).places(PROJECT),
+            places=ProjectRepository(corpus).places(PROJECT),
         )
 
         assert page.total == 1
@@ -504,7 +512,7 @@ class TestFilters:
 
         page = browse(session, EmbeddingKind.SECTION, questions=[(0, 1)])
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )[page.units[0].id]
 
         assert [turn.text for turn in turns.turns] == [
@@ -569,7 +577,7 @@ class TestUnits:
 
         page = browse(session, EmbeddingKind.QA_PAIR)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )
 
         assert [turn.text for turn in turns[page.units[0].id].turns] == [
@@ -614,7 +622,7 @@ class TestInterviewTurns:
 
         page = browse(session, EmbeddingKind.INTERVIEW)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )[page.units[0].id]
 
         assert [turn.text for turn in turns.turns] == [
@@ -635,7 +643,7 @@ class TestInterviewTurns:
 
         page = browse(session, EmbeddingKind.INTERVIEW)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )[page.units[0].id]
 
         assert len(turns.turns) == INTERVIEW_PREVIEW_TURNS
@@ -654,7 +662,7 @@ class TestInterviewTurns:
         turns = EmbeddingRepository(session).turns_for(
             page.units,
             whole_interviews=True,
-            places=EmbeddingRepository(session).places(PROJECT),
+            places=ProjectRepository(session).places(PROJECT),
         )[page.units[0].id]
 
         assert len(turns.turns) == turns.total == 20
@@ -672,7 +680,7 @@ class TestInterviewTurns:
         filters = EmbeddingFilters(keyword="funding")
         page = browse(session, EmbeddingKind.INTERVIEW, keyword="funding")
         turns = EmbeddingRepository(session).turns_for(
-            page.units, filters, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, filters, places=ProjectRepository(session).places(PROJECT)
         )[page.units[0].id]
 
         # The question that drew the marked answer, not the answer alone: a
@@ -707,7 +715,9 @@ class TestMessageTurns:
             limit=100,
             offset=0,
         )
-        turns = repository.turns_for(page.units, places=repository.places(PROJECT))
+        turns = repository.turns_for(
+            page.units, places=ProjectRepository(session).places(PROJECT)
+        )
 
         assert [
             [turn.text for turn in turns[unit.id].turns] for unit in page.units
@@ -734,7 +744,9 @@ class TestMessageTurns:
             limit=100,
             offset=0,
         )
-        turns = repository.turns_for(page.units, places=repository.places(PROJECT))
+        turns = repository.turns_for(
+            page.units, places=ProjectRepository(session).places(PROJECT)
+        )
 
         rendered = [
             text
@@ -760,7 +772,9 @@ class TestMessageTurns:
             limit=100,
             offset=0,
         )
-        turns = repository.turns_for(page.units, places=repository.places(PROJECT))
+        turns = repository.turns_for(
+            page.units, places=ProjectRepository(session).places(PROJECT)
+        )
 
         assert [turn.text for turn in turns[page.units[-1].id].turns] == [
             "And getting slower."
@@ -781,7 +795,9 @@ class TestMessageTurns:
             limit=100,
             offset=0,
         )
-        turns = repository.turns_for(page.units, places=repository.places(PROJECT))
+        turns = repository.turns_for(
+            page.units, places=ProjectRepository(session).places(PROJECT)
+        )
         matched = [turn for turn in turns[page.units[0].id].turns if turn.match]
 
         assert [turn.text for turn in matched] == ["Slowly."]
@@ -806,7 +822,7 @@ class TestMatchSpans:
             session, EmbeddingKind.MESSAGE, keyword=keyword, keyword_scope=scope
         )
         turns = EmbeddingRepository(session).turns_for(
-            page.units, filters, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, filters, places=ProjectRepository(session).places(PROJECT)
         )
         return [
             [(turn.text[start:end]) for start, end in turn.matches]
@@ -856,7 +872,7 @@ class TestMatchSpans:
 
         page = browse(session, EmbeddingKind.MESSAGE)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )
 
         assert all(turn.matches == [] for turn in turns[page.units[0].id].turns)
@@ -873,7 +889,7 @@ class TestExcludedSpans:
         filters = EmbeddingFilters(keyword=keyword, keyword_scope=scope)
         page = browse(session, kind, keyword=keyword, keyword_scope=scope)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, filters, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, filters, places=ProjectRepository(session).places(PROJECT)
         )
         return [
             (
@@ -939,7 +955,7 @@ class TestResponseModel:
 
         page = browse(session, EmbeddingKind.MESSAGE)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )
         unit = page.units[0]
 
@@ -947,7 +963,7 @@ class TestResponseModel:
             unit,
             None,
             turns.get(unit.id),
-            places=EmbeddingRepository(session).places(PROJECT),
+            places=ProjectRepository(session).places(PROJECT),
         )
 
         assert hit.id == unit.id
@@ -964,7 +980,7 @@ class TestResponseModel:
         page = browse(session, EmbeddingKind.MESSAGE)
         unit = page.units[0]
 
-        places = EmbeddingRepository(session).places(PROJECT)
+        places = ProjectRepository(session).places(PROJECT)
         assert EmbeddingSearchHit.from_hit(unit, 0.5, None, places=places).score == 0.5
 
 
@@ -978,7 +994,10 @@ class TestTranscript:
 
     def transcript(self, session, interview_id, **kwargs):
         return EmbeddingRepository(session).transcript(
-            project_id=PROJECT, interview_id=interview_id, **kwargs
+            project_id=PROJECT,
+            interview_id=interview_id,
+            places=ProjectRepository(session).places(PROJECT),
+            **kwargs,
         )
 
     def test_it_keeps_every_turn_not_only_the_chunk(self, session):
@@ -1098,8 +1117,11 @@ class TestTranscript:
         session.flush()
 
         with pytest.raises(NoResultFound):
+            other = uuid.uuid4()
             EmbeddingRepository(session).transcript(
-                project_id=uuid.uuid4(), interview_id=builder.interview.id
+                project_id=other,
+                interview_id=builder.interview.id,
+                places=ProjectRepository(session).places(other),
             )
 
     def test_a_query_that_cannot_be_read_is_refused(self, session):
@@ -1266,7 +1288,7 @@ class TestTurnCoordinates:
         page = browse(session, EmbeddingKind.QA_PAIR)
         turns = (
             EmbeddingRepository(session)
-            .turns_for(page.units, places=EmbeddingRepository(session).places(PROJECT))[
+            .turns_for(page.units, places=ProjectRepository(session).places(PROJECT))[
                 page.units[0].id
             ]
             .turns
@@ -1286,7 +1308,7 @@ class TestTurnCoordinates:
         page = browse(session, EmbeddingKind.QA_PAIR)
         turns = (
             EmbeddingRepository(session)
-            .turns_for(page.units, places=EmbeddingRepository(session).places(PROJECT))[
+            .turns_for(page.units, places=ProjectRepository(session).places(PROJECT))[
                 page.units[0].id
             ]
             .turns
@@ -1302,7 +1324,7 @@ class TestTurnCoordinates:
         page = browse(session, EmbeddingKind.QA_PAIR)
         turns = (
             EmbeddingRepository(session)
-            .turns_for(page.units, places=EmbeddingRepository(session).places(PROJECT))[
+            .turns_for(page.units, places=ProjectRepository(session).places(PROJECT))[
                 page.units[0].id
             ]
             .turns
@@ -1476,8 +1498,9 @@ class TestQuestionFilterOnVectors:
     def kept(self, session, kind, questions):
         ids, _, _ = EmbeddingRepository(session).vectors_for(
             project_id=PROJECT,
+            places=ProjectRepository(session).places(PROJECT),
             kind=kind,
-            filters=EmbeddingFilters(questions=questions),
+            filters=EmbeddingFilters(questions=selection(session, questions)),
         )
         return len(ids)
 
@@ -1648,7 +1671,7 @@ class TestSections:
         page = self.section(session)
         turns = (
             EmbeddingRepository(session)
-            .turns_for(page.units, places=EmbeddingRepository(session).places(PROJECT))[
+            .turns_for(page.units, places=ProjectRepository(session).places(PROJECT))[
                 page.units[0].id
             ]
             .turns
@@ -1683,7 +1706,7 @@ class TestSections:
 
         page = self.section(session)
         turns = EmbeddingRepository(session).turns_for(
-            page.units, places=EmbeddingRepository(session).places(PROJECT)
+            page.units, places=ProjectRepository(session).places(PROJECT)
         )
 
         assert [turn.text for turn in turns[page.units[0].id].turns] == [
@@ -2700,7 +2723,7 @@ class TestQuestionsNotPositions:
 
     def answers(self, units, session) -> set[str]:
         turns = EmbeddingRepository(session).turns_for(
-            units, places=EmbeddingRepository(session).places(PROJECT)
+            units, places=ProjectRepository(session).places(PROJECT)
         )
         return {
             turn.text
@@ -2719,7 +2742,7 @@ class TestQuestionsNotPositions:
     def test_positions_are_sent_placed(self, session):
         self._two(session)
         repository = EmbeddingRepository(session)
-        places = repository.places(PROJECT)
+        places = ProjectRepository(session).places(PROJECT)
         page = browse(session, EmbeddingKind.QA_PAIR)
         turns = repository.turns_for(page.units, places=places)
         placed = {
@@ -2738,7 +2761,12 @@ class TestQuestionsNotPositions:
     def test_the_annotate_filter_selects_by_question(self, session):
         self._two(session)
         messages = AnalysisRepository(session).get_filtered_messages(
-            PROJECT, offset=0, limit=100, questions=[(0, 6)]
+            PROJECT,
+            offset=0,
+            limit=100,
+            question_ids=ProjectRepository(session)
+            .places(PROJECT)
+            .question_ids([(0, 6)]),
         )
         assert {message.content for message in messages} == {
             "Question 1.7",
@@ -2771,7 +2799,9 @@ class TestQuestionsNotPositions:
     def test_clustering_groups_chunks_by_question(self, session):
         self._two(session)
         self._chunks(session)
-        _, _, coordinates = EmbeddingRepository(session).vectors_for(project_id=PROJECT)
+        _, _, coordinates = EmbeddingRepository(session).vectors_for(
+            project_id=PROJECT, places=ProjectRepository(session).places(PROJECT)
+        )
         assert sorted((c.section, c.main_question) for c in coordinates) == [
             (0, 0),
             (0, 6),
@@ -2782,7 +2812,9 @@ class TestQuestionsNotPositions:
         self._chunks(session)
         repository = EmbeddingRepository(session)
         condition = repository._question_condition(
-            PROJECT, EmbeddingKind.QA_PAIR, EmbeddingFilters(questions=[(0, 6)])
+            PROJECT,
+            EmbeddingKind.QA_PAIR,
+            EmbeddingFilters(questions=selection(session, [(0, 6)])),
         )
         assert condition is not None
         chunks = session.execute(select(EmbeddingTable).where(condition)).scalars()

@@ -32,7 +32,7 @@ from sqlalchemy import Text, and_, cast, func, select
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import ColumnElement
 
-from ainterviewer.interview_guides import InterviewGuide, SurveyItem
+from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.survey_items import (
     CheckboxItem,
     DateItem,
@@ -49,7 +49,6 @@ from ainterviewer.types import MessageRole, MessageType
 
 from ...types import InterviewType
 from ..tables import InterviewTable, MessageTable
-from .places import Coordinate, QuestionKey, project_places
 
 #: What the respondent's client submits for a question they declined. Stored
 #: verbatim as the answer's content, so it has to be read as "no answer" rather
@@ -181,7 +180,9 @@ class AnswerRow(NamedTuple):
     """
 
     interview_id: UUID
-    coordinate: Coordinate
+    #: Which question this answers, the same in every interview: what answers
+    #: of different interviews are compared by.
+    question_id: UUID
     content: str
     item: SurveyItem | None
     language: str
@@ -190,12 +191,6 @@ class AnswerRow(NamedTuple):
     #: The question message's place in its interview, which orders a
     #: question asked twice.
     message_id: int = 0
-    #: The question's id, from the interview's own guide.
-    question_id: UUID | None = None
-
-    @property
-    def key(self) -> QuestionKey:
-        return self.question_id or self.coordinate
 
 
 class OptionValue(NamedTuple):
@@ -236,11 +231,13 @@ class SurveyFilter:
     and dissatisfied".
     """
 
-    #: Chosen values per item. A checkbox answer holds several values at once
-    #: and matches if any of them was chosen.
-    values: dict[Coordinate, tuple[Value, ...]]
+    #: Chosen values per item, by question id (a request names items by place
+    #: in the current guide, which `Places.key_at` turns into this). A
+    #: checkbox answer holds several values at once and matches if any was
+    #: chosen.
+    values: dict[UUID, tuple[Value, ...]]
     #: Ranges per item, for the numeric and temporal ones.
-    ranges: dict[Coordinate, Range]
+    ranges: dict[UUID, Range]
 
     def __bool__(self) -> bool:
         return bool(self.values or self.ranges)
@@ -258,21 +255,20 @@ class SurveyFilter:
         )
 
     @property
-    def coordinates(self) -> set[Coordinate]:
+    def questions(self) -> set[UUID]:
         return set(self.values) | set(self.ranges)
 
 
 def answer_rows(
     session: Session,
     project_id: UUID,
-    guide: InterviewGuide | None,
     *,
     interview_ids: Sequence[UUID] | None = None,
     include_synthetic: bool = False,
 ) -> list[AnswerRow]:
-    """Every answer given to a survey item, in message order, placed in
-    `guide`, the project's current one (`render_default_guide`), by the
-    question's id (`app/db/search/places.py`).
+    """Every answer given to a survey item, in message order, each carrying
+    the id of the question it answers. A question message with no id answers
+    no question of the guide, and is left out.
 
     Restricted to authored main questions -- a probe is a follow-up, not a
     variable -- so an interview answers each question once, unless it asked
@@ -280,8 +276,7 @@ def answer_rows(
     left standing.
 
     `interview_ids` narrows it to those interviews, synthetic tests included
-    when named. Places are the project's (`project_places`): a removed
-    question's does not move with the selection.
+    when named.
 
     Questions a condition skipped past are left out: they were never put to
     the respondent, so the message that follows one is the *next* question's,
@@ -295,6 +290,7 @@ def answer_rows(
         question.project_id == project_id,
         *main_question_conditions(question),
         has_survey_item(question.survey_item),
+        question.question_id.is_not(None),
         question.skipped_by_condition.is_(False),
         *answer_conditions(answer),
     ]
@@ -308,8 +304,6 @@ def answer_rows(
     rows = session.execute(
         select(
             question.interview_id,
-            question.section,
-            question.main_question,
             question.survey_item,
             question.content.label("question"),
             question.message_id,
@@ -333,7 +327,6 @@ def answer_rows(
     answers = [
         AnswerRow(
             interview_id=row.interview_id,
-            coordinate=(row.section, row.main_question),
             content=row.content,
             item=row.survey_item,
             language=row.language or "",
@@ -343,11 +336,7 @@ def answer_rows(
         )
         for row in rows
     ]
-    places = project_places(session, project_id, guide)
-    return [
-        row._replace(coordinate=places.question(row.question_id, *row.coordinate))
-        for row in answers
-    ]
+    return answers
 
 
 def values_of(row: AnswerRow) -> list[Value]:
@@ -451,7 +440,6 @@ def in_range(row: AnswerRow, bounds: Range) -> bool:
 def matching_interviews(
     session: Session,
     project_id: UUID,
-    guide: InterviewGuide | None,
     survey: SurveyFilter,
     *,
     include_synthetic: bool = False,
@@ -465,20 +453,20 @@ def matching_interviews(
     position across languages and a date range be one filter rather than three
     dialects of SQL that have to agree on all of it.
     """
-    rows = answer_rows(session, project_id, guide, include_synthetic=include_synthetic)
+    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
 
-    by_coordinate: dict[Coordinate, list[AnswerRow]] = {}
+    by_question: dict[UUID, list[AnswerRow]] = {}
     for row in rows:
-        by_coordinate.setdefault(row.coordinate, []).append(row)
+        by_question.setdefault(row.question_id, []).append(row)
 
     matching: set[UUID] | None = None
-    for coordinate in sorted(survey.coordinates):
-        wanted = set(survey.values.get(coordinate, ()))
-        bounds = survey.ranges.get(coordinate)
+    for question in survey.questions:
+        wanted = set(survey.values.get(question, ()))
+        bounds = survey.ranges.get(question)
 
         here = {
             row.interview_id
-            for row in by_coordinate.get(coordinate, [])
+            for row in by_question.get(question, [])
             if (wanted and not wanted.isdisjoint(values_of(row)))
             or (bounds is not None and in_range(row, bounds))
         }

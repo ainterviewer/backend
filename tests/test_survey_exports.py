@@ -24,6 +24,7 @@ from ainterviewer.interview_guides.survey_items import (
 )
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import InterviewStatus, MessageRole
+from app.db.search.places import guide_places, project_places
 from app.db.search.survey_answers import answer_rows
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import Base, InterviewTable, MessageTable
@@ -193,13 +194,20 @@ def _inputs(session, interviews):
     ids = [interview.table.id for interview in interviews]
     return (
         [interview.respondent for interview in interviews],
-        answer_rows(session, PROJECT, GUIDE, interview_ids=ids),
+        answer_rows(session, PROJECT, interview_ids=ids),
     )
 
 
 def table(session, interviews, *, params=(), tz=UTC) -> pl.DataFrame:
     respondents, rows = _inputs(session, interviews)
-    df, _ = survey_table(respondents, rows, GUIDE, list(params), tz)
+    df, _ = survey_table(
+        respondents,
+        rows,
+        GUIDE,
+        project_places(session, PROJECT, GUIDE),
+        list(params),
+        tz,
+    )
     return df
 
 
@@ -351,6 +359,7 @@ def test_export_writes_every_interview(session, format):
         project_id=PROJECT,
         format=format,
         guide=GUIDE,
+        places=project_places(session, PROJECT, GUIDE),
         external_params=[
             ExternalParam(name="age", type="int"),
             ExternalParam(name="score", type="float"),
@@ -381,6 +390,7 @@ def test_no_interviews_still_exports_the_header(format):
         project_id=PROJECT,
         format=format,
         guide=GUIDE,
+        places=guide_places(GUIDE),
         external_params=[],
         tz=UTC,
     )

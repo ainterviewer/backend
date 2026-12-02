@@ -54,6 +54,7 @@ from ...types import (
     ProjectStatus,
     Scope,
 )
+from ..search.places import Places, project_places
 from ..tables import (
     CollaboratorInviteTable,
     CollaboratorTable,
@@ -209,6 +210,22 @@ def _copied_from_label(
 
 class ProjectRepository(BaseRepository):
     """Repository for Project, Folder, and Localization operations."""
+
+    def __init__(self, session: Session):
+        super().__init__(session)
+        # `places`, read once per project. A repository lives for one request,
+        # so this never has to be invalidated.
+        self._places: dict[UUID4, Places] = {}
+
+    def places(self, project_id: UUID4) -> Places:
+        """Where the project's questions stand in its current guide
+        (`app/db/search/places.py`): what a request's positions are read in
+        and a response's are written in, by every analysis route alike."""
+        if project_id not in self._places:
+            self._places[project_id] = project_places(
+                self.session, project_id, render_default_guide(self.session, project_id)
+            )
+        return self._places[project_id]
 
     # ==================== Folder Methods ====================
 

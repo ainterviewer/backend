@@ -22,10 +22,23 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
+from ainterviewer.interview_guides import (
+    InterviewGuide,
+    LocalizedInterviewGuide,
+    Question,
+    QuestionSection,
+)
 from app.api.dashboard.analysis.embeddings import embedding_filters
 from app.db.crud import InterviewDataBase
 from app.db.repositories.embedding import EmbeddingFilters
-from app.db.tables import Base, CodeTable, ProjectFolderTable, ProjectTable
+from app.db.repositories.project import render_default_guide
+from app.db.tables import (
+    Base,
+    CodeTable,
+    ProjectContentTable,
+    ProjectFolderTable,
+    ProjectTable,
+)
 from app.dependencies import get_db
 from app.errors import add_error_handlers
 from app.types import CodeKind
@@ -36,6 +49,17 @@ STRESS = uuid.uuid4()
 OFTEN = uuid.uuid4()
 THEMES = uuid.uuid4()
 COST = uuid.uuid4()
+
+#: The project's guide: three sections of four questions.
+GUIDE = InterviewGuide(
+    question_sections=[
+        QuestionSection(
+            description=f"Section {s + 1}",
+            questions=[Question(main_question=f"{s + 1}.{q + 1}") for q in range(4)],
+        )
+        for s in range(3)
+    ]
+)
 
 
 @pytest.fixture(scope="module")
@@ -80,6 +104,14 @@ def client():
             kind=CodeKind.TAG,
         )
     )
+    session.add(
+        ProjectContentTable(
+            project_id=PROJECT,
+            languages=["EN"],
+            default_language="EN",
+            guide=LocalizedInterviewGuide.from_rendered({"EN": GUIDE}, "EN"),
+        )
+    )
     session.commit()
 
     app = FastAPI()
@@ -87,9 +119,20 @@ def client():
 
     @app.get("/t/{project_id}")
     def endpoint(filters: Annotated[EmbeddingFilters, Depends(embedding_filters)]):
+        questions = filters.questions
+        guide = render_default_guide(session, PROJECT)
+        assert guide is not None
+        # The questions picked, named back by their place in the guide.
+        at = {
+            question.id: [s, q]
+            for s, section in enumerate(guide.question_sections)
+            for q, question in enumerate(section.questions)
+        }
         return {
             "languages": filters.languages,
-            "questions": filters.questions,
+            "questions": None
+            if questions is None
+            else sorted(at[question_id] for question_id in questions.question_ids),
             "keyword": filters.keyword,
         }
 
@@ -156,11 +199,13 @@ class TestQuestionFilter:
         assert response.json()["questions"] == [[0, 0], [0, 1], [2, 3]]
 
     def test_duplicates_collapse(self, client, path):
-        """Selecting a section and then one of its questions must not lengthen
-        the OR the candidate scan is filtered by."""
+        """Selecting a section and then one of its questions picks it once."""
         assert client.get(path + "?question=1,1&question=1,1").json()["questions"] == [
             [1, 1]
         ]
+
+    def test_a_place_with_no_question_picks_nothing(self, client, path):
+        assert client.get(path + "?question=7,0").json()["questions"] == []
 
     def test_wrong_arity_is_a_400(self, client, path):
         response = client.get(path + "?question=0")

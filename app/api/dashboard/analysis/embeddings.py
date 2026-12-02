@@ -10,7 +10,7 @@ from sqlalchemy.exc import NoResultFound
 from starlette.concurrency import run_in_threadpool
 
 from ainterviewer.constants import LANGUAGES
-from ainterviewer.interview_guides import InterviewGuide, SurveyItem
+from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.survey_items import CheckboxItem
 from ainterviewer.types import EmbeddingKind
 
@@ -26,12 +26,17 @@ from ....db.repositories.embedding import (
 from ....db.repositories.project import render_default_guide
 from ....db.search.code_lookup import CodeIndex, resolve_all
 from ....db.search.keyword_query import MARKUP_PATTERN, Scope, parse
-from ....db.search.places import NO_LONGER_IN_THE_GUIDE, removed_section
+from ....db.search.places import (
+    NO_LONGER_IN_THE_GUIDE,
+    Coordinate,
+    Places,
+    project_places,
+    removed_section,
+)
 from ....db.search.survey_answers import (
     CATEGORICAL_TYPES,
     NUMERIC_TYPES,
     TEMPORAL_TYPES,
-    Coordinate,
     OptionValue,
     Range,
     SurveyFilter,
@@ -105,8 +110,13 @@ def embedding_filters(
     """The filters a search asked for, parsed and checked against the project.
 
     A dependency rather than a validator on the model because checking the
-    `code:` terms of a keyword query takes the project's codebook.
+    `code:` terms of a keyword query takes the project's codebook, and because
+    the question and survey parameters name questions by their place in the
+    current guide, which takes the project's guide to turn into the questions
+    rows carry.
     """
+    places = db.projects.places(project_id)
+    questions = _parse_questions(params.question)
     return EmbeddingFilters(
         interview_ids=params.interview_id,
         languages=params.language,
@@ -115,10 +125,10 @@ def embedding_filters(
         created_after=params.created_after,
         created_before=params.created_before,
         include_synthetic=params.include_synthetic,
-        questions=_parse_questions(params.question),
+        questions=None if questions is None else places.selection(questions),
         keyword=_checked_keyword(params.keyword, db, project_id),
         keyword_scope=params.keyword_scope,
-        survey=_parse_survey(params.survey, params.survey_range),
+        survey=_parse_survey(params.survey, params.survey_range, places),
         coded_mine=params.coded_mine,
         coded_others=params.coded_others,
         coder_join=params.coder_join,
@@ -265,12 +275,31 @@ def _parse_survey_ranges(raw: list[str] | None) -> dict[Coordinate, Range]:
 
 
 def _parse_survey(
-    values: list[str] | None, ranges: list[str] | None
+    values: list[str] | None, ranges: list[str] | None, places: Places
 ) -> SurveyFilter | None:
     """The survey filter both parameters describe, or None where neither asks
-    for anything."""
+    for anything. The parameters name items by place in the current guide;
+    the filter holds the questions there."""
+
+    def question_at(coordinate: Coordinate) -> UUID:
+        question_id = places.key_at(coordinate)
+        if question_id is None:
+            section, main_question = coordinate
+            raise HTTPException(
+                400,
+                detail=(f"survey names no question at {section},{main_question}"),
+            )
+        return question_id
+
     parsed = SurveyFilter(
-        values=_parse_survey_values(values), ranges=_parse_survey_ranges(ranges)
+        values={
+            question_at(coordinate): chosen
+            for coordinate, chosen in _parse_survey_values(values).items()
+        },
+        ranges={
+            question_at(coordinate): bounds
+            for coordinate, bounds in _parse_survey_ranges(ranges).items()
+        },
     )
     return parsed or None
 
@@ -360,7 +389,7 @@ async def search_embeddings(
         # i.e. the model changed and the corpus has not been re-embedded.
         raise HTTPException(409, detail=str(error))
 
-    places = db.embeddings.places(project_id)
+    places = db.projects.places(project_id)
     turns = db.embeddings.turns_for(
         [hit.embedding for hit in result.hits],
         filters,
@@ -453,7 +482,7 @@ async def browse_embeddings(
         group_by=group_by,
     )
 
-    places = db.embeddings.places(project_id)
+    places = db.projects.places(project_id)
     turns = db.embeddings.turns_for(
         result.units, filters, whole_interviews=whole_interviews, places=places
     )
@@ -558,12 +587,11 @@ def _facet_values(rows: list, options: list[str]) -> tuple[list[SurveyFacetValue
 def _facet_cohorts(
     session,
     project_id: UUID,
-    guide: InterviewGuide | None,
-    coordinates: Iterable[Coordinate],
+    questions: Iterable[UUID],
     survey: SurveyFilter | None,
     scope: set[UUID],
     include_synthetic: bool,
-) -> dict[Coordinate, set[UUID]]:
+) -> dict[UUID, set[UUID]]:
     """Which interviews each item is counted over.
 
     Every filter applies except the item's own selection. That exception is the
@@ -578,10 +606,10 @@ def _facet_cohorts(
     query per facet: the selections are a handful and the sets are small.
     """
     if survey is None or not survey:
-        return {coordinate: scope for coordinate in coordinates}
+        return {question: scope for question in questions}
 
-    each: dict[Coordinate, set[UUID]] = {}
-    for selected in survey.coordinates:
+    each: dict[UUID, set[UUID]] = {}
+    for selected in survey.questions:
         one = SurveyFilter(
             values={selected: survey.values[selected]}
             if selected in survey.values
@@ -591,16 +619,16 @@ def _facet_cohorts(
             else {},
         )
         each[selected] = matching_interviews(
-            session, project_id, guide, one, include_synthetic=include_synthetic
+            session, project_id, one, include_synthetic=include_synthetic
         )
 
-    cohorts: dict[Coordinate, set[UUID]] = {}
-    for coordinate in coordinates:
+    cohorts: dict[UUID, set[UUID]] = {}
+    for question in questions:
         cohort = set(scope)
         for selected, matched in each.items():
-            if selected != coordinate:
+            if selected != question:
                 cohort &= matched
-        cohorts[coordinate] = cohort
+        cohorts[question] = cohort
     return cohorts
 
 
@@ -636,42 +664,40 @@ def survey_facets(
     """
     # The current draft, for the authored wording and the option labels. The
     # interviews ran against per-interview snapshots, so this is what the
-    # questions are *called* and not what they were. It is also where the
-    # answers are placed: by question id, so a coordinate is one question.
+    # questions are *called* and not what they were. Answers are grouped by
+    # the question they answer, and sent at its place in this guide.
     guide = render_default_guide(session, project_id)
+    places = project_places(session, project_id, guide)
 
-    rows = answer_rows(session, project_id, guide, include_synthetic=include_synthetic)
+    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
 
-    by_coordinate: dict[Coordinate, list] = {}
+    by_question: dict[UUID, list] = {}
     for row in rows:
-        by_coordinate.setdefault(row.coordinate, []).append(row)
+        by_question.setdefault(row.question_id, []).append(row)
 
-    authored: dict[Coordinate, tuple[str, SurveyItem | None]] = {}
+    authored: dict[UUID, tuple[str, SurveyItem | None]] = {}
     if guide is not None:
-        for section_index, section in enumerate(guide.question_sections):
-            for question_index, question in enumerate(section.questions):
-                authored[(section_index, question_index)] = (
-                    question.main_question,
-                    question.survey_item,
-                )
+        for section in guide.question_sections:
+            for question in section.questions:
+                authored[question.id] = (question.main_question, question.survey_item)
 
     cohorts = _facet_cohorts(
         session,
         project_id,
-        guide,
-        by_coordinate,
+        by_question,
         survey,
         {row.interview_id for row in rows} if scope is None else scope,
         include_synthetic,
     )
 
     items: list[SurveyFacet] = []
-    for coordinate in sorted(by_coordinate):
-        offered = by_coordinate[coordinate]
+    for key in sorted(by_question, key=places.of):
+        offered = by_question[key]
+        coordinate = places.of(key)
         # The item is described from every answer ever given to it and counted
         # over the cohort only: what the question *is* does not depend on who
         # is currently being looked at.
-        cohort = cohorts[coordinate]
+        cohort = cohorts[key]
         here = [row for row in offered if row.interview_id in cohort]
         observed = offered[0].item
         shape = _facet_filter(observed)
@@ -679,7 +705,8 @@ def survey_facets(
             continue
         filter_kind, multiple = shape
 
-        question, draft_item = authored.get(coordinate, ("", None))
+        # A question the draft no longer has keeps the wording it was asked in.
+        question, draft_item = authored.get(key, (offered[0].question, None))
         # Guide questions carry markup -- an underlined word, a link -- and the
         # picker draws this as one truncated line of text, where a literal
         # `<u>` is noise. The keyword filter strips the same tags out of the
@@ -882,6 +909,7 @@ async def read_interview_transcript(
             interview_id=interview_id,
             keyword=_checked_keyword(keyword, db, project_id),
             keyword_scope=keyword_scope,
+            places=db.projects.places(project_id),
         )
     except NoResultFound:
         raise HTTPException(404, detail="Interview not found")
@@ -949,7 +977,7 @@ async def find_embeddings_like_code(
     except ValueError as error:
         raise HTTPException(409, detail=str(error))
 
-    places = db.embeddings.places(project_id)
+    places = db.projects.places(project_id)
     turns = db.embeddings.turns_for(
         [hit.embedding for hit in result.hits],
         filters,
@@ -1017,7 +1045,7 @@ async def find_similar_embeddings(
         # not be reachable through it.
         raise HTTPException(404, detail="Embedding not found")
 
-    places = db.embeddings.places(project_id)
+    places = db.projects.places(project_id)
     turns = db.embeddings.turns_for(
         [source, *(hit.embedding for hit in result.hits)],
         filters,
@@ -1228,8 +1256,9 @@ async def cluster_embeddings(
     Computed per request rather than stored, so `min_cluster_size` stays an
     interactive control rather than a migration.
     """
+    places = db.projects.places(project_id)
     ids, matrix, coordinates = db.embeddings.vectors_for(
-        project_id=project_id, kind=kind, filters=filters
+        project_id=project_id, kind=kind, filters=filters, places=places
     )
 
     axes = [
@@ -1271,7 +1300,6 @@ async def cluster_embeddings(
     }
     representatives = db.embeddings.hydrate(list(wanted))
     previews = db.embeddings.previews(ids, PREVIEW_CHARS)
-    places = db.embeddings.places(project_id)
     turns = db.embeddings.turns_for(
         list(representatives.values()), filters, places=places
     )

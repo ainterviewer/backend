@@ -179,6 +179,16 @@ async def delete_message_coding(
     db.analysis.delete_message_coding(project_id, coding_id)
 
 
+def _question_ids(
+    db: DBSession, project_id: UUID4, questions: list[tuple[int, int]] | None
+) -> set[UUID4] | None:
+    """The questions at the places a filter names in the current guide; None,
+    no filter, where it names none."""
+    if not questions:
+        return None
+    return db.projects.places(project_id).question_ids(questions)
+
+
 @router.post("/analysis/{project_id}/messages/count", dependencies=_codebook_preview)
 async def get_filtered_messages_count(
     project_id: UUID4,
@@ -193,7 +203,7 @@ async def get_filtered_messages_count(
         search_text=filters.search_text,
         exact_match=filters.exact_match,
         case_sensitive=filters.case_sensitive,
-        questions=filters.questions,
+        question_ids=_question_ids(db, project_id, filters.questions),
     )
 
 
@@ -214,7 +224,7 @@ async def get_filtered_messages(
         search_text=filters.search_text,
         exact_match=filters.exact_match,
         case_sensitive=filters.case_sensitive,
-        questions=filters.questions,
+        question_ids=_question_ids(db, project_id, filters.questions),
         include_previous_on_user=filters.include_previous_on_user,
     )
 
