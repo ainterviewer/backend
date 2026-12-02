@@ -22,6 +22,11 @@ from ainterviewer.interview_guides import (
 from ainterviewer.interview_guides.survey_items import RadioItem
 from ainterviewer.types import MessageRole
 from app.api.dashboard.analysis.embeddings import survey_facets
+from app.api.dashboard.analysis.report import (
+    NO_LONGER_IN_THE_GUIDE,
+    get_project_item_distributions,
+)
+from app.db.crud import InterviewDataBase
 from app.db.repositories.project import render_default_guide
 from app.db.search.survey_answers import (
     OptionValue,
@@ -32,6 +37,7 @@ from app.db.search.survey_answers import (
 )
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import Base, InterviewTable, MessageTable, ProjectContentTable
+from app.schemas.monitoring import ItemDistributionParams
 from app.types import InterviewType
 
 PROJECT = uuid.uuid4()
@@ -194,3 +200,31 @@ def test_a_removed_question_is_placed_after_the_guide(session):
         ((0, 1), "Bike"),
         ((1, 0), "Dog"),
     ]
+
+
+def test_the_report_counts_answers_under_their_question(session):
+    _interview(session, _current(session), ["Male", "Bike"])
+    _interview(session, _shuffled(session), ["Bus", "Male"])
+    _interview(session, _with_removed(session), ["Female", "Dog"])
+
+    report = get_project_item_distributions(
+        PROJECT,
+        InterviewDataBase(session),
+        None,  # ty: ignore[invalid-argument-type]
+        None,  # ty: ignore[invalid-argument-type]
+        ItemDistributionParams(),
+    )
+
+    by_place = {(item.section, item.main_question): item for item in report.items}
+    assert set(by_place) == {(0, 0), (0, 1), (1, 0)}
+    gender, travel, pet = by_place[(0, 0)], by_place[(0, 1)], by_place[(1, 0)]
+    assert (gender.n_asked, gender.n_answered) == (3, 3)
+    assert [count.count for count in gender.counts][:2] == [1, 2]
+    assert (travel.n_asked, [count.count for count in travel.counts][:2]) == (
+        2,
+        [1, 1],
+    )
+    assert pet.question == "Cat or dog?"
+    assert pet.n_answered == 1
+    assert report.sections[-1].section == 1
+    assert report.sections[-1].description == NO_LONGER_IN_THE_GUIDE

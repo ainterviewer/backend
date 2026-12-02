@@ -43,6 +43,13 @@ from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
 
 from ....db.repositories.project import render_default_guide
+from ....db.search.survey_answers import QuestionKey as AskedKey
+from ....db.search.survey_answers import (
+    guide_places,
+    parse_question_id,
+    question_id_at,
+    removed_section,
+)
 from ....db.tables import InterviewTable, MessageTable, TaskTable
 from ....dependencies import (
     DBSession,
@@ -74,6 +81,9 @@ router = APIRouter(
     tags=["report"],
     dependencies=[Depends(require_preview(PreviewFeature.REPORT))],
 )
+
+#: How the section holding questions the guide no longer has is described.
+NO_LONGER_IN_THE_GUIDE = "No longer in the guide"
 
 # The task row the interview writes for every condition it evaluates.
 CONDITION_TASK = "evaluate_condition"
@@ -783,9 +793,15 @@ def get_project_item_distributions(
             MessageTable.main_question,
             MessageTable.survey_item,
             MessageTable.skipped_by_condition,
+            question_id_at(
+                InterviewTable.interview_guide,
+                MessageTable.section,
+                MessageTable.main_question,
+            ).label("question_id"),
             interviews.c.language,
         )
         .join(interviews, interviews.c.id == MessageTable.interview_id)
+        .join(InterviewTable, InterviewTable.id == MessageTable.interview_id)
         .where(
             MessageTable.project_id == project_id,
             or_(
@@ -820,13 +836,27 @@ def get_project_item_distributions(
         if row.role == MessageRole.USER
     }
 
+    # The current draft, for the questions' wording and the sections' labels,
+    # and the guide every question is placed in. A message's indices are its
+    # place in *its* interview's copy of the guide, which a shuffle reorders
+    # and an edit between versions moves; the question's id, read off that
+    # copy, says which question it was, and `guide_places` where that question
+    # stands now -- after the guide's sections, if it is no longer in it.
+    default_guide = render_default_guide(session, project_id)
+
+    def asked_key(row) -> AskedKey:
+        return parse_question_id(row.question_id) or (row.section, row.main_question)
+
+    questions = [row for row in rows if row.role == MessageRole.ASSISTANT]
+    places = guide_places(
+        default_guide,
+        ((asked_key(row), (row.section, row.main_question)) for row in questions),
+    )
+
     collected: dict[QuestionKey, _Collected] = defaultdict(_Collected)
 
-    for row in rows:
-        if row.role != MessageRole.ASSISTANT:
-            continue
-
-        key: QuestionKey = (row.section, row.main_question)
+    for row in questions:
+        key: QuestionKey = places[asked_key(row)]
         bucket = collected[key]
 
         if row.skipped_by_condition:
@@ -866,13 +896,6 @@ def get_project_item_distributions(
 
     # Zero-fill from the project's default localization, so a question nobody
     # reached still gets a (empty) chart and the sections can be labelled.
-    #
-    # Note the indices on a message are positions in the order the respondent
-    # was actually asked, which for a shuffled section is not the guide's
-    # authored order. Pairing them with the guide is therefore an
-    # approximation of "the Nth question of section M".
-    default_guide = render_default_guide(session, project_id)
-
     sections: list[GuideSection] = []
     authored: dict[
         QuestionKey, tuple[str, SurveyItem | None, bool, list[Condition]]
@@ -901,11 +924,17 @@ def get_project_item_distributions(
     # Union, not replacement: the guide above is the current editable draft,
     # while these interviews ran against per-interview snapshots taken when
     # they were created. Answers to a question the draft no longer has are
-    # still answers, and are carried on their observed wording and item.
+    # still answers, and are carried on their observed wording and item, in a
+    # section of their own after the guide's.
     ordered_keys = list(authored)
     for key in sorted(collected):
         if key not in authored:
             ordered_keys.append(key)
+    trailing = removed_section(default_guide)
+    if any(section >= trailing for section, _ in collected):
+        sections.append(
+            GuideSection(section=trailing, description=NO_LONGER_IN_THE_GUIDE)
+        )
 
     items: list[ItemDistribution] = []
     for section_idx, question_idx in ordered_keys:
