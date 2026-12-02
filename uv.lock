@@ -64,8 +64,8 @@ wheels = [
 
 [[package]]
 name = "ainterviewer"
-version = "0.9.0"
-source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.9.0#c0de5c23f8e58db212327a472cdfdfb104e8a0be" }
+version = "0.9.1"
+source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.9.1#f6dc913dee37e4565097fad52cda5f93c8a099e3" }
 dependencies = [
     { name = "any-llm-sdk", extra = ["gemini"] },
     { name = "jinja2" },
@@ -150,7 +150,7 @@ dev = [
 requires-dist = [
     { name = "adbc-driver-postgresql", specifier = ">=1.6.0" },
     { name = "adbc-driver-sqlite", marker = "extra == 'analysis'", specifier = ">=1.6.0" },
-    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.9.0" },
+    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.9.1" },
     { name = "aiofiles", specifier = ">=25.1.0" },
     { name = "aiohttp", specifier = ">=3.13.5" },
     { name = "aiosmtplib", specifier = ">=4.0.1" },
@@ -345,7 +345,7 @@ wheels = [
 
 [[package]]
 name = "any-llm-sdk"
-version = "1.50.0"
+version = "1.56.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
     { name = "anthropic" },
@@ -356,9 +356,9 @@ dependencies = [
     { name = "rich" },
     { name = "typing-extensions" },
 ]
-sdist = { url = "https://files.pythonhosted.org/packages/a7/30/fa338a7278722655551e8306ddd0a97304ee02f09ef72819d02c8f9998b1/any_llm_sdk-1.50.0.tar.gz", hash = "sha256:e351c09bbe0f68a74a582878c0f1d5d74aae6eb40ffe1143158ef92587689424", size = 339656, upload-time = "2026-11-10T21:06:12.716Z" }
+sdist = { url = "https://files.pythonhosted.org/packages/d0/33/45b23b04e01f3124b502832b032cbf69cd9fc87e759712131b2e21f4af41/any_llm_sdk-1.56.0.tar.gz", hash = "sha256:2220949037a1fefee10bd7812a381c322d30f2fcbaa13b342844b574274886b7", size = 358910, upload-time = "2026-12-01T19:38:20.789Z" }
 wheels = [
-    { url = "https://files.pythonhosted.org/packages/7d/21/26ffb0af54b40b1eefc99d336d7bb9302634eef1d3639bd749bd16a1742a/any_llm_sdk-1.50.0-py3-none-any.whl", hash = "sha256:13aa5a6d6dfb3a866bbde96a7960c8ae421d413c248493740ded4ad0ec422eb1", size = 409560, upload-time = "2026-11-10T21:06:11.06Z" },
+    { url = "https://files.pythonhosted.org/packages/45/0a/2b19eeb81ab2dd134402c2e17cdca514a015227874b73a327daf41853d27/any_llm_sdk-1.56.0-py3-none-any.whl", hash = "sha256:4c7053c893233200b2b9ed214c7b28f601d1a71ef46b1b22e805c5d222d915f0", size = 432887, upload-time = "2026-12-01T19:38:19.26Z" },
 ]
 
 [package.optional-dependencies]
