@@ -25,6 +25,7 @@ from ainterviewer.utils import now
 from ...dependencies import DBSession, IfMatch, ProjectEditor, ProjectViewer, set_etag
 from ...schemas.interviews import IntervieweeCreate, IntervieweePublic
 from ...schemas.testing import (
+    DeleteTestRunsRequest,
     RunComparisonResponse,
     SynthesizeRequest,
     SynthesizeResponse,
@@ -268,6 +269,29 @@ async def delete_test_setup(
     interview_ids = db.tests.get_setup_interview_ids(test_id)
     await session_manager.end([project_id], interview_ids)
     db.tests.delete_test_setup(test_id)
+    interview_storage.delete_interview_storage(interview_ids)
+
+
+@router.delete(
+    "/projects/{project_id}/tests/{test_id}/runs", dependencies=_test_in_project
+)
+async def delete_test_runs(
+    project_id: UUID4,
+    test_id: UUID4,
+    request: DeleteTestRunsRequest,
+    db: DBSession,
+    jwt: ProjectEditor,
+) -> None:
+    try:
+        interview_ids = db.tests.get_deletable_run_interview_ids(
+            test_id, request.run_ids
+        )
+        await session_manager.end([project_id], interview_ids)
+        db.tests.delete_test_runs(test_id, request.run_ids)
+    except NoResultFound as exc:
+        raise HTTPException(status_code=404, detail="Test run not found") from exc
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
     interview_storage.delete_interview_storage(interview_ids)
 
 

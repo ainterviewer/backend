@@ -63,6 +63,10 @@ class TestRunPublic(TestRunBase):
     status: TestRunStatus
 
 
+class DeleteTestRunsRequest(Schema):
+    run_ids: list[UUID4] = Field(min_length=1)
+
+
 class SynthesizeRequest(Schema):
     answering_model: str | None = None
     n_interviews: int = Field(ge=1, le=100)

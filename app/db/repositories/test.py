@@ -30,10 +30,12 @@ from ...schemas.testing import (
 )
 from ...types import ExperimentAllocation, ProjectStatus, TestRunStatus
 from ..tables import (
+    EmbeddingTable,
     ExperimentAssignmentTable,
     ExperimentProjectTable,
     ExperimentTable,
     IntervieweeTable,
+    InterviewResumeTokenTable,
     InterviewTable,
     MessageTable,
     ProjectContentTable,
@@ -134,6 +136,64 @@ class TestRepository(BaseRepository):
             delete(TestRunTable).where(TestRunTable.test_setup_id == test_id)
         )
         self.session.execute(delete(TestSetupTable).where(TestSetupTable.id == test_id))
+        self.session.commit()
+
+    def get_deletable_run_interview_ids(
+        self, test_id: UUID4, run_ids: list[UUID4]
+    ) -> list[uuid.UUID]:
+        """Validate the entire selection before ending sessions or deleting data."""
+        runs = (
+            self.session.execute(
+                select(TestRunTable).where(
+                    TestRunTable.test_setup_id == test_id,
+                    TestRunTable.id.in_(run_ids),
+                )
+            )
+            .scalars()
+            .all()
+        )
+        if len(runs) != len(set(run_ids)):
+            raise NoResultFound("Test run not found")
+        if any(
+            run.status in (TestRunStatus.PENDING, TestRunStatus.RUNNING) for run in runs
+        ):
+            raise ValueError(
+                "Wait for pending or running test runs to finish before deleting them."
+            )
+        return list(
+            self.session.scalars(
+                select(InterviewTable.id).where(InterviewTable.test_run_id.in_(run_ids))
+            )
+        )
+
+    def delete_test_runs(self, test_id: UUID4, run_ids: list[UUID4]) -> None:
+        """Delete selected runs and their interview children in one transaction.
+
+        Explicit child deletes also work with foreign-key enforcement disabled.
+        The caller ends sessions first and removes files after this commits.
+        """
+        interview_ids = self.get_deletable_run_interview_ids(test_id, run_ids)
+        self._delete_message_children(
+            select(MessageTable.id).where(MessageTable.interview_id.in_(interview_ids))
+        )
+        for table in (
+            EmbeddingTable,
+            MessageTable,
+            TaskTable,
+            IntervieweeTable,
+            InterviewResumeTokenTable,
+        ):
+            self.session.execute(
+                delete(table).where(table.interview_id.in_(interview_ids))
+            )
+        self.session.execute(
+            delete(InterviewTable).where(InterviewTable.id.in_(interview_ids))
+        )
+        self.session.execute(
+            delete(TestRunTable).where(
+                TestRunTable.test_setup_id == test_id, TestRunTable.id.in_(run_ids)
+            )
+        )
         self.session.commit()
 
     def get_test(self, test_id: UUID4) -> TestSetupPublic:
