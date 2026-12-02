@@ -61,7 +61,8 @@ from ...auth import (
 from ...collab.parts import image_name_errors
 from ...collab.rooms import content_rooms
 from ...db.repositories.interview import SORTABLE_INTERVIEW_COLUMNS
-from ...db.repositories.project import ContentSource
+from ...db.repositories.project import ContentSource, render_default_guide
+from ...db.search.survey_answers import answer_rows
 from ...db.tables import InterviewResumeTokenTable
 from ...dependencies import (
     DBSession,
@@ -89,6 +90,7 @@ from ...schemas.content import (
 )
 from ...schemas.interviews import (
     ExportMessagesRequest,
+    ExportSurveyResponsesRequest,
     FacetCount,
     InterviewFacets,
     InterviewFilterParams,
@@ -96,6 +98,7 @@ from ...schemas.interviews import (
     InterviewResumeLinkPublic,
     InterviewResumeLinkResponse,
     InterviewSelection,
+    InterviewSummaryPublic,
     MessagePublic,
     TestShareLinkResponse,
     TestShareRequest,
@@ -111,6 +114,10 @@ from ...schemas.projects import (
     ProjectPublic,
     ProjectStatusChangeRequest,
     ProjectTitleUpdateRequest,
+)
+from ...services.exports.survey import Respondent
+from ...services.exports.survey import (
+    export_survey_responses as export_survey_responses_file,
 )
 from ...services.exports.transcripts import (
     MEDIA_TYPES,
@@ -1385,6 +1392,29 @@ async def get_interview_audio(
     return FileResponse(audio_path, media_type="audio/wav")
 
 
+def _selected_for_export(
+    db: DBSession, jwt: AuthToken, project_id: UUID4, selection: InterviewSelection
+) -> tuple[list[InterviewSummaryPublic], dict[UUID4, dict[str, Any]]]:
+    """The selected interviews' summaries, in the selection's order, and their
+    external param values, for an export."""
+    interview_ids = _selected_interview_ids(db, project_id, selection)
+    _refuse_distributed_to_demo(db, jwt, project_id, interview_ids)
+    summaries = db.interviews.get_interview_summaries(project_id, interview_ids)
+    param_values = db.projects.get_external_param_values_for_interviews(
+        project_id, interview_ids
+    )
+    return [
+        summaries[interview_id]
+        for interview_id in interview_ids
+        # Gone since the selection was made, or never in this project.
+        if interview_id in summaries
+    ], param_values
+
+
+def _export_timezone(name: str | None) -> ZoneInfo:
+    return ZoneInfo(name) if name else lib_settings.tzinfo
+
+
 @router.post(
     "/projects/{project_id}/interviews/messages/export",
     response_class=Response,
@@ -1397,27 +1427,16 @@ async def export_messages(
     jwt: DemoToken,
     _: ProjectViewer,
 ):
-    interview_ids = _selected_interview_ids(db, project_id, export_request)
-    _refuse_distributed_to_demo(db, jwt, project_id, interview_ids)
-    summaries = db.interviews.get_interview_summaries(project_id, interview_ids)
-    param_values = db.projects.get_external_param_values_for_interviews(
-        project_id, interview_ids
-    )
+    summaries, param_values = _selected_for_export(db, jwt, project_id, export_request)
     interviews = [
         InterviewExport(
-            summary=summaries[interview_id],
-            messages=db.interviews.get_messages(interview_id, project_id),
-            external_params=param_values.get(interview_id) or {},
+            summary=summary,
+            messages=db.interviews.get_messages(summary.id, project_id),
+            external_params=param_values.get(summary.id) or {},
         )
-        for interview_id in interview_ids
-        # Gone since the selection was made, or never in this project.
-        if interview_id in summaries
+        for summary in summaries
     ]
-    tz = (
-        ZoneInfo(export_request.timezone)
-        if export_request.timezone
-        else lib_settings.tzinfo
-    )
+    tz = _export_timezone(export_request.timezone)
 
     # Laying out a PDF of a hundred transcripts takes seconds of CPU; off the
     # event loop, so it does not stall every other request meanwhile.
@@ -1429,6 +1448,44 @@ async def export_messages(
         archive=export_request.archive,
         external_params=db.projects.get_external_params(project_id),
         tz=tz,
+    )
+    return Response(
+        content=export.content,
+        media_type=export.media_type,
+        headers={"Content-Disposition": f'attachment; filename="{export.filename}"'},
+    )
+
+
+@router.post(
+    "/projects/{project_id}/interviews/survey-responses/export",
+    response_class=Response,
+    responses=file_response(MEDIA_TYPES["csv"], MEDIA_TYPES["xlsx"]),
+)
+async def export_survey_responses(
+    export_request: ExportSurveyResponsesRequest,
+    project_id: UUID4,
+    db: DBSession,
+    jwt: DemoToken,
+    _: ProjectViewer,
+):
+    """The selected interviews' survey answers as one table: a row per
+    interview, a column per survey item of the guide. The Excel file adds a
+    `Questions` sheet describing each column."""
+    summaries, param_values = _selected_for_export(db, jwt, project_id, export_request)
+    interview_ids = [summary.id for summary in summaries]
+    export = await run_in_threadpool(
+        export_survey_responses_file,
+        [
+            Respondent(summary, param_values.get(summary.id) or {})
+            for summary in summaries
+        ],
+        answer_rows(db.session, project_id, interview_ids=interview_ids),
+        project_id=project_id,
+        format=export_request.format,
+        guide=render_default_guide(db.session, project_id),
+        question_ids=db.interviews.get_guide_question_ids(project_id, interview_ids),
+        external_params=db.projects.get_external_params(project_id),
+        tz=_export_timezone(export_request.timezone),
     )
     return Response(
         content=export.content,

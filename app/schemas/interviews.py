@@ -217,6 +217,16 @@ class ExportMessagesRequest(InterviewSelection):
     timezone: Annotated[str | None, AfterValidator(_known_timezone)] = None
 
 
+class ExportSurveyResponsesRequest(InterviewSelection):
+    """The selected interviews' survey answers as one table: a row per
+    interview, a column per survey item."""
+
+    format: Literal["csv", "xlsx"] = "csv"
+    #: IANA name the interview timestamps are given in, normally the browser's.
+    #: The app's own time zone when absent.
+    timezone: Annotated[str | None, AfterValidator(_known_timezone)] = None
+
+
 class InterviewCreate(Schema):
     interviewer: Interviewer = Interviewer.AI
     interview_type: InterviewType = InterviewType.DISTRIBUTED

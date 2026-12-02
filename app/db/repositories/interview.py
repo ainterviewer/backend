@@ -3,11 +3,12 @@ import json
 import logging
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import UUID4
 from sqlalchemy import (
+    JSON,
     String,
     and_,
     case,
@@ -17,6 +18,7 @@ from sqlalchemy import (
     func,
     or_,
     select,
+    type_coerce,
     update,
 )
 from sqlalchemy.exc import IntegrityError
@@ -116,6 +118,25 @@ ValueError from the repository.
 """
 
 
+def _question_ids(guide: Any) -> list[list[UUID | None]]:
+    """The question ids of a stored guide's JSON, by position; None where a
+    question has none (or the JSON is not a guide's)."""
+
+    def question_id(question: Any) -> UUID | None:
+        try:
+            return UUID(question["id"])
+        except (KeyError, TypeError, ValueError):
+            return None
+
+    if not isinstance(guide, dict):
+        return []
+    return [
+        [question_id(question) for question in section.get("questions") or []]
+        for section in guide.get("question_sections") or []
+        if isinstance(section, dict)
+    ]
+
+
 class InterviewRepository(BaseRepository):
     """Repository for Interview, Message, and Task operations."""
 
@@ -171,6 +192,32 @@ class InterviewRepository(BaseRepository):
             InterviewTable.id == interview_id,
         )
         return self.session.execute(statement).scalar_one()
+
+    def get_guide_question_ids(
+        self, project_id: UUID4, interview_ids: Sequence[UUID4]
+    ) -> dict[UUID4, list[list[UUID | None]]]:
+        """Each interview's question ids by position in its own guide:
+        `[section][main_question]`, the coordinates its messages carry.
+
+        Read from the stored JSON rather than through `InterviewGuide`, which
+        would validate every guide in full for its ids and, for a question
+        stored without one, invent a random id on each load; a missing id
+        reads as None instead. Ids from another project, or of deleted
+        interviews, are left out.
+        """
+        if not interview_ids:
+            return {}
+        statement = select(
+            InterviewTable.id, type_coerce(InterviewTable.interview_guide, JSON)
+        ).where(
+            InterviewTable.project_id == project_id,
+            InterviewTable.id.in_(interview_ids),
+        )
+
+        return {
+            interview_id: _question_ids(guide)
+            for interview_id, guide in self.session.execute(statement)
+        }
 
     def update_interview_guide(
         self,

@@ -16,6 +16,7 @@ FILE_ROUTES = [
     ("get", "/api/projects/{project_id}/qr.png"),
     ("get", "/api/projects/{project_id}/interviews/{interview_id}/audio/{filename}"),
     ("post", "/api/projects/{project_id}/interviews/messages/export"),
+    ("post", "/api/projects/{project_id}/interviews/survey-responses/export"),
     ("post", "/api/projects/{project_id}/participants/export"),
     ("get", "/api/projects/{project_id}/email-bundle"),
     (

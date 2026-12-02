@@ -113,6 +113,11 @@ class AnswerRow(NamedTuple):
     content: str
     item: SurveyItem | None
     language: str
+    #: The question as the respondent was asked it.
+    question: str = ""
+    #: The question message's place in its interview, which orders a
+    #: question asked twice.
+    message_id: int = 0
 
 
 class OptionValue(NamedTuple):
@@ -184,13 +189,18 @@ def answer_rows(
     project_id: UUID,
     *,
     coordinates: Iterable[Coordinate] | None = None,
+    interview_ids: Sequence[UUID] | None = None,
     include_synthetic: bool = False,
 ) -> list[AnswerRow]:
-    """Every answer given to a survey item, one row per interview and item.
+    """Every answer given to a survey item, in message order.
 
     Restricted to authored main questions -- a probe is a follow-up, not a
-    variable -- so an interview answers each coordinate at most once and a
-    cohort filter has a single value to test.
+    variable -- so an interview answers each coordinate once, unless it asked
+    the question again (a restart, a replay on resume): the last such row is
+    the answer left standing.
+
+    `interview_ids` narrows it to those interviews, synthetic tests included
+    when named.
 
     Questions a condition skipped past are left out: they were never put to
     the respondent, so the message that follows one is the *next* question's,
@@ -232,7 +242,11 @@ def answer_rows(
             )
         )
 
-    if not include_synthetic:
+    if interview_ids is not None:
+        if not interview_ids:
+            return []
+        conditions.append(question.interview_id.in_(interview_ids))
+    elif not include_synthetic:
         conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
 
     rows = session.execute(
@@ -241,6 +255,8 @@ def answer_rows(
             question.section,
             question.main_question,
             question.survey_item,
+            question.content.label("question"),
+            question.message_id,
             answer.content,
             InterviewTable.language,
         )
@@ -254,6 +270,7 @@ def answer_rows(
             ),
         )
         .where(*conditions)
+        .order_by(question.interview_id, question.message_id)
     ).all()
 
     return [
@@ -263,6 +280,8 @@ def answer_rows(
             content=row.content,
             item=row.survey_item,
             language=row.language or "",
+            question=row.question,
+            message_id=row.message_id,
         )
         for row in rows
     ]
