@@ -189,16 +189,7 @@ The backend is tightly coupled with the `ainterviewer` library (sibling package 
   `create_db_and_tables` used to) leaves the pooled connections that actually
   serve requests on SQLite's defaults. Add new pragmas to `_SQLITE_PRAGMAS`
   (`app/db/sqlite/pragmas.py`), never to a one-off `session.execute`.
-- **Foreign keys are enforced** (`enforce_foreign_keys`, default `true`):
-  `register_pragmas` adds `foreign_keys=ON` to every connection, so the
-  declared `ON DELETE CASCADE` / `SET NULL` fire and a write pointing at a
-  missing row raises `IntegrityError`. `DATABASE__ENFORCE_FOREIGN_KEYS=false`
-  and a restart switch it off without a deploy if it ever surfaces a violation
-  in production.
-  - Keep deleting child rows explicitly in Core `delete()` paths
-    (`InterviewRepository.delete_interviews`, `TestRepository.delete_test_setup`,
-    `BaseRepository._delete_message_children`): they must stay correct with
-    enforcement switched off, which is how orphans accumulated before.
+- **Foreign keys are mandatory on application connections.** Use database cascades for owned rows and SET NULL for references that survive deletion.
   - Every endpoint that deletes interviews calls `session_manager.end(...)`
     first, so live interview sessions stop before their rows go. A session
     left running writes messages and tasks for a deleted interview -- that is
@@ -544,7 +535,7 @@ recomputed and no text can land beside a vector made from something else.
   `AppSettings.drop_special_registration_tokens` does.
 - Prefixes: `APP_SECRET__` and `APP_SERVICE__` for those two sections; every
   other section is read with no prefix and `__` as the nesting delimiter, so
-  `[database] enforce_foreign_keys` is `DATABASE__ENFORCE_FOREIGN_KEYS`.
+  `[database] db_path` is `DATABASE__DB_PATH`.
   `ServiceSettings` reads `APP_SERVICE__*` itself, which a `[services]` table
   in config.toml overrides, unlike every other section.
 - `config.example.toml` and `.env.example` document both; `config.schema.json`

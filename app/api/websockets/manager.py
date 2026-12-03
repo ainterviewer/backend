@@ -40,8 +40,7 @@ class InterviewSessionManager:
       end at their next write instead: the foreign key rejects it,
       `insert_message`/`insert_task` raise `InterviewGoneError`, and the
       websocket sends the restart frame. What is lost is the one reply the
-      session had already generated. That backstop needs foreign keys
-      enforced (the default); with them switched off, those writes orphan.
+      session had already generated.
     * `claim`'s takeover only cancels a prior session on the same worker, so a
       reconnect landing on another one runs alongside the old session and
       both write to the interview.

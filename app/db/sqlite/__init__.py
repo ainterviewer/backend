@@ -15,13 +15,13 @@ from .pragmas import register_pragmas
 from .regexp import register_regexp
 
 
-def register_sqlite(engine: Engine, *, enforce_foreign_keys: bool = True) -> None:
+def register_sqlite(engine: Engine) -> None:
     """Register everything a connection of `engine` needs.
 
     A no-op on other dialects.
     """
     if engine.dialect.name != "sqlite":
         return
-    register_pragmas(engine, enforce_foreign_keys=enforce_foreign_keys)
+    register_pragmas(engine)
     register_regexp(engine)
     register_trigger_functions(engine)

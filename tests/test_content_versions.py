@@ -671,13 +671,10 @@ def test_a_copy_cannot_start_from_another_projects_version(db):
     assert sorted(titles) == ["p", "p (Copy)"]
 
 
-@pytest.mark.parametrize("enforced", [True, False])
-def test_a_copy_forgets_a_deleted_source_but_keeps_its_label(db, enforced):
+def test_a_copy_forgets_a_deleted_source_but_keeps_its_label(db):
     database, project_id, user_id = db
     launch = database.versions.publish(project_id, user_id, None)
     copy = database.projects.clone_project(project_id, user_id, launch.id)
-    if not enforced:
-        database.session.connection().exec_driver_sql("PRAGMA foreign_keys=OFF")
 
     database.projects.delete_project(project_id)
 
@@ -688,8 +685,7 @@ def test_a_copy_forgets_a_deleted_source_but_keeps_its_label(db, enforced):
     ]
 
 
-@pytest.mark.parametrize("enforced", [True, False])
-def test_pruning_the_version_a_copy_came_from_forgets_it(db, enforced):
+def test_pruning_the_version_a_copy_came_from_forgets_it(db):
     database, project_id, user_id = db
     _edit_guide(database, project_id, lambda g: g.introduction.update(EN="v0"))
     tested = database.versions.snapshot(project_id, ContentVersionKind.TEST)
@@ -697,10 +693,7 @@ def test_pruning_the_version_a_copy_came_from_forgets_it(db, enforced):
     copy = database.projects.clone_project(project_id, user_id, tested.id)
     _edit_guide(database, project_id, lambda g: g.introduction.update(EN="v1"))
     database.versions.snapshot(project_id, ContentVersionKind.TEST)
-    # A pragma inside an open transaction is ignored.
     database.session.commit()
-    if not enforced:
-        database.session.connection().exec_driver_sql("PRAGMA foreign_keys=OFF")
 
     assert database.versions.prune(project_id, keep=1) == 1
     database.session.commit()

@@ -48,7 +48,7 @@ engine = create_engine(
     max_overflow=40,
 )
 
-register_sqlite(engine, enforce_foreign_keys=app_settings.database.enforce_foreign_keys)
+register_sqlite(engine)
 
 
 def get_db() -> Generator[InterviewDataBase, None, None]:

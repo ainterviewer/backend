@@ -186,12 +186,17 @@ class DatabaseSettings(ConfigSection):
     db: DatabaseType = DatabaseType.SQLITE
     db_path: str = "storage"
 
-    # SQLite only, and per-connection: see app/db/pragmas.py. On by default,
-    # so a database cannot quietly fill with orphans again; exposed as a
-    # setting so enforcement can be switched off with
-    # `DATABASE__ENFORCE_FOREIGN_KEYS=false` and a restart, without a
-    # deploy, if it surfaces a violation in production.
-    enforce_foreign_keys: bool = True
+    @model_validator(mode="before")
+    @classmethod
+    def drop_legacy_foreign_key_setting(cls, data: Any) -> Any:
+        if isinstance(data, dict) and "enforce_foreign_keys" in data:
+            warnings.warn(
+                "Database foreign keys are always enforced; remove enforce_foreign_keys from config.toml",
+                ConfigWarning,
+                stacklevel=2,
+            )
+            return {k: v for k, v in data.items() if k != "enforce_foreign_keys"}
+        return data
 
     db_url: str = "localhost"
     db_port: str = "5432"

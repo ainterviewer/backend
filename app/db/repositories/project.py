@@ -6,7 +6,7 @@ from collections.abc import Iterable, Sequence
 from typing import Any, Literal
 
 from pydantic import UUID4, BaseModel, ValidationError
-from sqlalchemy import exists, func, select, update
+from sqlalchemy import delete, exists, func, select, update
 from sqlalchemy.exc import IntegrityError, NoResultFound
 from sqlalchemy.orm import Session
 
@@ -322,9 +322,11 @@ class ProjectRepository(BaseRepository):
         return list(self.session.execute(statement).scalars())
 
     def delete_folder(self, folder_id: UUID4):
-        statement = select(ProjectFolderTable).where(ProjectFolderTable.id == folder_id)
-        folder = self.session.execute(statement).scalar_one()
-        self.session.delete(folder)
+        self.session.execute(
+            delete(ProjectFolderTable)
+            .where(ProjectFolderTable.id == folder_id)
+            .returning(ProjectFolderTable.id)
+        ).scalar_one()
         self.session.commit()
 
     # ================== Collaborator Methods ==================
@@ -841,20 +843,11 @@ class ProjectRepository(BaseRepository):
             raise
 
     def delete_project(self, project_id: UUID4):
-        # FIXME: Update permissions to collab
-        statement = select(ProjectTable).where(
-            ProjectTable.id == project_id,
-        )
-        project = self.session.execute(statement).scalar_one()
-        # The foreign keys set these NULL; done here too so copies keep no
-        # dangling provenance with enforcement switched off.
         self.session.execute(
-            update(ProjectTable)
-            .where(ProjectTable.cloned_from_project_id == project_id)
-            .values(cloned_from_project_id=None, cloned_from_version_id=None)
-            .execution_options(synchronize_session=False)
-        )
-        self.session.delete(project)
+            delete(ProjectTable)
+            .where(ProjectTable.id == project_id)
+            .returning(ProjectTable.id)
+        ).scalar_one()
         self.session.commit()
 
     # ==================== Localization Methods ====================

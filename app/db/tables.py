@@ -140,7 +140,7 @@ class AccessRequestTable(Base):
         default=AccessRequestStatus.WAITING
     )
     processed_by_id: Mapped[uuid.UUID | None] = mapped_column(
-        ForeignKey("user.id"), index=True
+        ForeignKey("user.id", ondelete="SET NULL"), index=True
     )
 
     # Relationships
@@ -926,7 +926,9 @@ class CollaboratorTable(Base):
     __tablename__ = "collaborator"
     __table_args__ = (UniqueConstraint("folder_id", "user_id", name="uq_collaborator"),)
 
-    folder_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("projectfolder.id"))
+    folder_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projectfolder.id", ondelete="CASCADE")
+    )
     user_id: Mapped[uuid.UUID] = mapped_column(
         ForeignKey("user.id", ondelete="CASCADE"),
         index=True,
@@ -1027,7 +1029,9 @@ class ExperimentTable(Base):
     status: Mapped[ProjectStatus] = mapped_column(
         SQLEnum(ProjectStatus), default=ProjectStatus.ACTIVE
     )
-    user_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("user.id"), index=True)
+    user_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("user.id", ondelete="CASCADE"), index=True
+    )
     allocation: Mapped[ExperimentAllocation] = mapped_column(
         SQLEnum(ExperimentAllocation),
         default=ExperimentAllocation.RANDOM,
@@ -1133,7 +1137,9 @@ class InterviewTable(Base):
     referer: Mapped[str | None] = mapped_column()
     platform_version: Mapped[str | None] = mapped_column(default=None)
     external_params: Mapped[dict[str, Any] | None] = mapped_column(JSON)
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"))
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project.id", ondelete="CASCADE")
+    )
     experiment_id: Mapped[uuid.UUID | None] = mapped_column(
         ForeignKey("experiment.id", ondelete="SET NULL"),
         index=True,
@@ -1418,7 +1424,9 @@ class TestSetupTable(Base):
 
     name: Mapped[str | None] = mapped_column()
     type: Mapped[TestType] = mapped_column(SQLEnum(TestType))
-    project_id: Mapped[uuid.UUID] = mapped_column(ForeignKey("project.id"), index=True)
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project.id", ondelete="CASCADE"), index=True
+    )
     created_at: Mapped[datetime.datetime] = mapped_column(default=now)
     # Also bumped by a DB trigger when any TestRun row for this setup changes,
     # and changes here bump ProjectTable.last_updated; see app/db/triggers.py.
@@ -1630,10 +1638,7 @@ class MessageCommentTable(Base):
     Several users can comment on the same message and answer each other; this
     is the discussion surface, while CodingTable stays the coding one.
 
-    ``ondelete="CASCADE"`` on both foreign keys fires while foreign keys are
-    enforced, which can be switched off (see app/db/pragmas.py). Deleting a
-    root comment therefore deletes its replies explicitly too, in
-    ``AnalysisRepository.delete_message_comment``.
+    Deleting a root comment cascades to its replies.
     """
 
     __tablename__ = "message_comment"

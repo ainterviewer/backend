@@ -18,7 +18,9 @@ from ainterviewer.settings import settings as lib_settings
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.repositories.project import render_default_guide
+from app.db.sqlite import register_sqlite
 from app.db.tables import (
+    AccessRequestTable,
     Base,
     CollaboratorTable,
     ExperimentTable,
@@ -26,7 +28,6 @@ from app.db.tables import (
     ProjectFolderTable,
     UserTable,
 )
-from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
 from app.storage.cleanup import orphaned_storage
@@ -60,7 +61,7 @@ def world(tmp_path, monkeypatch):
     engine = create_engine(
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
-    register_trigger_functions(engine)
+    register_sqlite(engine)
     Base.metadata.create_all(engine)
     w = World(engine, storage)
 
@@ -147,7 +148,14 @@ def test_deleting_a_folder_removes_its_projects_files(world):
 
 
 def test_deleting_an_account_removes_its_projects_and_experiments_files(world):
-    response = client_as(uuid.uuid4(), Scope.ADMIN).delete(
+    with world.session() as session:
+        request = AccessRequestTable(
+            name="Applicant", email="applicant@example.com", processed_by_id=world.ada
+        )
+        session.add(request)
+        session.commit()
+        request_id = request.id
+    response = client_as(world.bob, Scope.ADMIN).delete(
         "/api/admin/users", params={"user_id": str(world.ada)}
     )
 
@@ -156,6 +164,10 @@ def test_deleting_an_account_removes_its_projects_and_experiments_files(world):
     assert not world.dir("interviews", world.ada_interview).exists()
     assert not world.dir("experiments", world.ada_experiment).exists()
     assert world.dir("experiments", world.bob_experiment).exists()
+    with world.session() as session:
+        assert session.get(AccessRequestTable, request_id).processed_by_id is None
+        assert session.get(ExperimentTable, world.ada_experiment) is None
+        assert session.get(ExperimentTable, world.bob_experiment) is not None
 
 
 def test_deleting_an_experiment_removes_its_files_only_when_it_was_yours(world):

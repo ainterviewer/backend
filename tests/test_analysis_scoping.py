@@ -17,12 +17,15 @@ from sqlalchemy import create_engine
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
+from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import MessageRole
 from app.db.repositories.analysis import AnalysisRepository
 from app.db.repositories.errors import CodebookError, CodingError
+from app.db.sqlite import register_sqlite
 from app.db.tables import (
     Base,
     CollaboratorTable,
+    InterviewTable,
     MessageTable,
     ProjectFolderTable,
     ProjectTable,
@@ -34,7 +37,7 @@ from app.schemas.analysis import (
     CodingCreate,
     MessageCommentCreate,
 )
-from app.types import CodeKind, CollaboratorRole, Scope
+from app.types import CodeKind, CollaboratorRole, InterviewType, Scope
 
 FOLDER = uuid.uuid4()
 OURS = uuid.uuid4()
@@ -52,6 +55,7 @@ def session():
     with no project behind it would pass while saving nothing.
     """
     engine = create_engine("sqlite://")
+    register_sqlite(engine)
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         folder = ProjectFolderTable(id=FOLDER, title="Folder")
@@ -62,7 +66,7 @@ def session():
                     id=project_id,
                     folder_id=FOLDER,
                     title=f"Project {project_id}",
-                    owner_id=uuid.uuid4(),
+                    owner_id=user(session),
                 )
             )
         session.flush()
@@ -79,7 +83,11 @@ def message(session, project_id: uuid.UUID) -> uuid.UUID:
     row = MessageTable(
         id=uuid.uuid4(),
         message_id=1,
-        interview_id=uuid.uuid4(),
+        interview=InterviewTable(
+            project_id=project_id,
+            interview_guide=InterviewGuide(),
+            type=InterviewType.DISTRIBUTED,
+        ),
         project_id=project_id,
         role=MessageRole.USER,
         content=CONTENT,

@@ -30,17 +30,14 @@ from ...schemas.testing import (
 )
 from ...types import ExperimentAllocation, ProjectStatus, TestRunStatus
 from ..tables import (
-    EmbeddingTable,
     ExperimentAssignmentTable,
     ExperimentProjectTable,
     ExperimentTable,
     IntervieweeTable,
-    InterviewResumeTokenTable,
     InterviewTable,
     MessageTable,
     ProjectContentTable,
     ProjectTable,
-    TaskTable,
     TestRunTable,
     TestSetupTable,
 )
@@ -106,35 +103,6 @@ class TestRepository(BaseRepository):
         return list(self.session.execute(statement).scalars())
 
     def delete_test_setup(self, test_id: UUID4):
-        """Delete a test setup along with its runs and the interviews they
-        produced.
-
-        The children are deleted explicitly rather than left to ON DELETE
-        CASCADE, which only fires while foreign keys are enforced. Enforcement
-        is the default but can be switched off (see app/db/pragmas.py), and the
-        rows would be orphaned instead.
-        """
-        run_ids = select(TestRunTable.id).where(TestRunTable.test_setup_id == test_id)
-        interview_ids = select(InterviewTable.id).where(
-            InterviewTable.test_run_id.in_(run_ids)
-        )
-
-        # Annotations and comments hang off the messages, so they go first of
-        # all; see BaseRepository._delete_message_children.
-        self._delete_message_children(
-            select(MessageTable.id).where(MessageTable.interview_id.in_(interview_ids))
-        )
-        # Interview children next, so the subquery above still resolves.
-        for table in (MessageTable, TaskTable, IntervieweeTable):
-            self.session.execute(
-                delete(table).where(table.interview_id.in_(interview_ids))
-            )
-        self.session.execute(
-            delete(InterviewTable).where(InterviewTable.test_run_id.in_(run_ids))
-        )
-        self.session.execute(
-            delete(TestRunTable).where(TestRunTable.test_setup_id == test_id)
-        )
         self.session.execute(delete(TestSetupTable).where(TestSetupTable.id == test_id))
         self.session.commit()
 
@@ -167,28 +135,7 @@ class TestRepository(BaseRepository):
         )
 
     def delete_test_runs(self, test_id: UUID4, run_ids: list[UUID4]) -> None:
-        """Delete selected runs and their interview children in one transaction.
-
-        Explicit child deletes also work with foreign-key enforcement disabled.
-        The caller ends sessions first and removes files after this commits.
-        """
-        interview_ids = self.get_deletable_run_interview_ids(test_id, run_ids)
-        self._delete_message_children(
-            select(MessageTable.id).where(MessageTable.interview_id.in_(interview_ids))
-        )
-        for table in (
-            EmbeddingTable,
-            MessageTable,
-            TaskTable,
-            IntervieweeTable,
-            InterviewResumeTokenTable,
-        ):
-            self.session.execute(
-                delete(table).where(table.interview_id.in_(interview_ids))
-            )
-        self.session.execute(
-            delete(InterviewTable).where(InterviewTable.id.in_(interview_ids))
-        )
+        self.get_deletable_run_interview_ids(test_id, run_ids)
         self.session.execute(
             delete(TestRunTable).where(
                 TestRunTable.test_setup_id == test_id, TestRunTable.id.in_(run_ids)
@@ -555,8 +502,7 @@ class TestRepository(BaseRepository):
 
         Interviews are kept and their reference cleared, matching the SET NULL
         that `interview.experiment_id` declares; the project links and
-        assignments are deleted. Both are done explicitly so they hold with
-        foreign-key enforcement switched off too -- see `delete_test_setup`.
+        assignments are deleted.
 
         `clear_experiment_only` lets the experiment's projects take respondents
         from their own links again, unless another experiment still uses them:
@@ -585,21 +531,6 @@ class TestRepository(BaseRepository):
                 )
                 .values(experiment_only=False)
             )
-        self.session.execute(
-            delete(ExperimentAssignmentTable).where(
-                ExperimentAssignmentTable.experiment_id.in_(owned)
-            )
-        )
-        self.session.execute(
-            delete(ExperimentProjectTable).where(
-                ExperimentProjectTable.experiment_id.in_(owned)
-            )
-        )
-        self.session.execute(
-            update(InterviewTable)
-            .where(InterviewTable.experiment_id.in_(owned))
-            .values(experiment_id=None)
-        )
         deleted = self.session.execute(
             delete(ExperimentTable).where(
                 ExperimentTable.id == experiment_id,

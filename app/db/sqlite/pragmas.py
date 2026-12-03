@@ -5,12 +5,7 @@ once when the database is created does nothing for the pooled connections the
 app actually serves requests on. It has to be reapplied on every new connection,
 which is what `register_pragmas` does via SQLAlchemy's `connect` event.
 
-`foreign_keys` is handled separately from the rest because it changes behaviour
-rather than tuning it: with enforcement on, a write that would orphan rows
-raises IntegrityError instead of succeeding quietly, and the declared ON DELETE
-CASCADE / SET NULL actually fire. It is driven by
-`app_settings.database.enforce_foreign_keys` -- on by default -- so it can be
-switched off with an environment variable and a restart rather than a deploy.
+Application connections must enforce foreign keys before serving requests.
 
 Alembic does not go through here: alembic/env.py builds its own engine, so
 migrations run with foreign keys off. That is load-bearing. A
@@ -43,7 +38,7 @@ _SQLITE_PRAGMAS: tuple[tuple[str, str], ...] = (
 )
 
 
-def register_pragmas(engine: Engine, *, enforce_foreign_keys: bool = True) -> None:
+def register_pragmas(engine: Engine) -> None:
     """Apply the SQLite pragmas to every new connection of `engine`.
 
     A no-op on other dialects.
@@ -51,17 +46,18 @@ def register_pragmas(engine: Engine, *, enforce_foreign_keys: bool = True) -> No
     if engine.dialect.name != "sqlite":
         return
 
-    pragmas = _SQLITE_PRAGMAS
-    if enforce_foreign_keys:
-        pragmas = (*pragmas, ("foreign_keys", "ON"))
-
     @event.listens_for(engine, "connect")
     def _set_sqlite_pragmas(dbapi_connection, _connection_record):
         cursor = dbapi_connection.cursor()
         try:
-            for pragma, value in pragmas:
-                cursor.execute(f"PRAGMA {pragma}={value}")
-        except Exception:
-            logger.exception("Failed to apply SQLite pragmas to a new connection")
+            cursor.execute("PRAGMA foreign_keys=ON")
+            if cursor.execute("PRAGMA foreign_keys").fetchone() != (1,):
+                raise RuntimeError("SQLite foreign key enforcement is required")
+            # A tuning pragma can fail without compromising referential integrity.
+            for pragma, value in _SQLITE_PRAGMAS:
+                try:
+                    cursor.execute(f"PRAGMA {pragma}={value}")
+                except Exception:
+                    logger.exception("Failed to set SQLite pragma %s", pragma)
         finally:
             cursor.close()

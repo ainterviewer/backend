@@ -240,12 +240,6 @@ class AnalysisRepository(BaseRepository):
                 self._move_codings(source, target)
 
         if gone:
-            # Explicitly, and children first: SQLite does not enforce the
-            # foreign keys these rows declare (see CLAUDE.md), so neither
-            # cascade fires on its own.
-            self.session.execute(
-                delete(CodingTable).where(CodingTable.code_id.in_(gone))
-            )
             self.session.execute(delete(CodeTable).where(CodeTable.id.in_(gone)))
 
         self.session.execute(
@@ -878,21 +872,10 @@ class AnalysisRepository(BaseRepository):
         return MessageCommentPublic.model_validate(comment)
 
     def delete_message_comment(self, project_id: UUID4, comment_id: UUID4) -> None:
-        """Delete a comment, and its replies when it is a root.
-
-        The replies are deleted here rather than left to ON DELETE CASCADE:
-        SQLite does not enforce foreign keys in this application (see
-        CLAUDE.md), so the cascade would leave them orphaned.
-        """
         comment = self._scoped_comment(project_id, comment_id)
-
-        if comment.parent_id is None:
-            self.session.execute(
-                delete(MessageCommentTable).where(
-                    MessageCommentTable.parent_id == comment_id
-                )
-            )
-        self.session.delete(comment)
+        self.session.execute(
+            delete(MessageCommentTable).where(MessageCommentTable.id == comment.id)
+        )
         self.session.commit()
 
     def can_modify_comment(

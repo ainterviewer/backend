@@ -142,11 +142,6 @@
           "title": "Db Path",
           "type": "string"
         },
-        "enforce_foreign_keys": {
-          "default": true,
-          "title": "Enforce Foreign Keys",
-          "type": "boolean"
-        },
         "db_url": {
           "default": "localhost",
           "title": "Db Url",
@@ -859,7 +854,6 @@
       "default": {
         "db": "sqlite",
         "db_path": "storage",
-        "enforce_foreign_keys": true,
         "db_url": "localhost",
         "db_port": "5432",
         "db_name": "ainterviewer",

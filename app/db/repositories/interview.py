@@ -55,7 +55,6 @@ from ...types import InterviewType, ReportSource, SafetyFlag, render_redirect_ur
 from ...utils import as_aware
 from ..tables import (
     CodingTable,
-    EmbeddingTable,
     IntervieweeTable,
     InterviewResumeTokenTable,
     InterviewTable,
@@ -211,41 +210,13 @@ class InterviewRepository(BaseRepository):
         )
         self.session.execute(statement).scalar_one()
         deleted = list(
-            self.session.execute(
-                select(InterviewTable.id).where(
+            self.session.scalars(
+                delete(InterviewTable)
+                .where(
                     InterviewTable.project_id == project_id,
                     InterviewTable.id.in_(interview_ids),
                 )
-            ).scalars()
-        )
-
-        # Children first, then the interviews, in a single transaction. Every
-        # child table here declares ON DELETE CASCADE, but the cascade only
-        # fires while foreign keys are enforced, which can be switched off
-        # (see app/db/pragmas.py) -- and leaving these out while it was off is
-        # what orphaned task and interviewee rows before c3d18b40f2a7. This
-        # order is correct whether or not the cascade fires.
-        # Annotations and comments hang off the messages rather than the
-        # interview, so they go before the messages do. Embeddings lead the
-        # loop for the same reason: a per-message vector points at a message
-        # row.
-        self._delete_message_children(
-            select(MessageTable.id).where(
-                MessageTable.project_id == project_id,
-                MessageTable.interview_id.in_(interview_ids),
-            )
-        )
-        for table in (EmbeddingTable, MessageTable, TaskTable, IntervieweeTable):
-            self.session.execute(
-                delete(table).where(
-                    table.project_id == project_id,
-                    table.interview_id.in_(interview_ids),
-                )
-            )
-        self.session.execute(
-            delete(InterviewTable).where(
-                InterviewTable.project_id == project_id,
-                InterviewTable.id.in_(interview_ids),
+                .returning(InterviewTable.id)
             )
         )
         self.session.commit()

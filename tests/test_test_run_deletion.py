@@ -27,12 +27,8 @@ from tests.test_storage_cleanup import client_as
 from tests.test_storage_cleanup import world as world  # noqa: PLC0414 -- expose the shared fixture
 
 
-@pytest.fixture(params=[False, True], ids=["fk-off", "fk-on"])
-def runs(world, request):
-    with world.engine.connect() as connection:
-        connection.exec_driver_sql(
-            f"PRAGMA foreign_keys={'ON' if request.param else 'OFF'}"
-        )
+@pytest.fixture
+def runs(world):
     with world.session() as session:
         setup = TestSetupTable(
             project_id=world.ada_project,

@@ -29,6 +29,7 @@ from app.db.repositories.errors import (
     CollaboratorInviteExpiredError,
     CollaboratorInviteInvalidError,
 )
+from app.db.sqlite import register_sqlite
 from app.db.tables import Base, CollaboratorInviteTable
 from app.schemas.projects import (
     CollaboratorInviteCreate,
@@ -48,6 +49,7 @@ def make_user(db, email, first_name):
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
+    register_sqlite(engine)
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)

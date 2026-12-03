@@ -8,9 +8,7 @@ only thing standing between a respondent and another transcript, and so the
 first thing tested here.
 
 The rest is what the feature would quietly get wrong: that reports accumulate
-rather than overwrite, that deleting an interview takes its reports with it
-(SQLite does not enforce the cascade -- see
-`BaseRepository._delete_message_children`), and that reading a transcript does
+rather than overwrite, that deleting an interview takes its reports with it, and that reading a transcript does
 not emit a query per message now that `MessagePublic` declares `reports`.
 """
 
@@ -27,6 +25,7 @@ from sqlalchemy.orm import Session
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import MessageRole
 from app.db.repositories.interview import InterviewRepository
+from app.db.sqlite import register_sqlite
 from app.db.tables import (
     Base,
     InterviewTable,
@@ -51,6 +50,7 @@ THEIRS = uuid.uuid4()
 @pytest.fixture
 def engine():
     engine = create_engine("sqlite://")
+    register_sqlite(engine)
     Base.metadata.create_all(engine)
     return engine
 
@@ -70,7 +70,7 @@ def session(engine):
                 id=PROJECT,
                 folder_id=FOLDER,
                 title="Project",
-                owner_id=uuid.uuid4(),
+                owner_id=user(session),
             )
         )
         for interview_id in (OURS, THEIRS):
@@ -205,8 +205,6 @@ def test_a_blank_comment_is_stored_as_no_comment(interviews, comment):
 
 
 def test_deleting_an_interview_deletes_its_reports_and_reads(interviews, session):
-    """SQLite does not enforce the cascade here, so the delete path lists
-    these explicitly -- see `BaseRepository._delete_message_children`."""
     saved = report(interviews)
     session.add(
         MessageReportReadTable(
@@ -249,7 +247,7 @@ def test_reading_a_transcript_does_not_query_per_message(engine):
                     id=project_id,
                     folder_id=folder_id,
                     title=f"Project {project_id}",
-                    owner_id=uuid.uuid4(),
+                    owner_id=user(session),
                 )
             )
             session.add(

@@ -4,6 +4,8 @@ An in-memory SQLite database with the app's schema and `foreign_keys=ON`, the
 way `register_pragmas` sets it up for every pooled connection.
 """
 
+import sqlite3
+
 import pytest
 from sqlalchemy import create_engine, event
 from sqlalchemy.exc import IntegrityError
@@ -13,6 +15,7 @@ from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import InterviewStatus, MessageRole
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import InterviewGoneError
+from app.db.sqlite import register_sqlite
 from app.db.tables import (
     Base,
     InterviewTable,
@@ -28,10 +31,7 @@ from app.types import InterviewType
 def db():
     engine = create_engine("sqlite://")
 
-    @event.listens_for(engine, "connect")
-    def _enforce(dbapi_connection, _):
-        dbapi_connection.execute("PRAGMA foreign_keys=ON")
-
+    register_sqlite(engine)
     Base.metadata.create_all(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
@@ -122,3 +122,20 @@ def test_classifier_tells_foreign_key_from_unique(db, statement, expected):
         session.connection().exec_driver_sql(statement)
     session.rollback()
     assert is_foreign_key_violation(caught.value) is expected
+
+
+def test_application_rejects_a_connection_that_ignores_foreign_keys():
+    engine = create_engine("sqlite://")
+
+    @event.listens_for(engine, "connect")
+    def ignore_enforcement(connection, _):
+        def authorize(action, name, value, *_):
+            if action == sqlite3.SQLITE_PRAGMA and name == "foreign_keys" and value:
+                return sqlite3.SQLITE_IGNORE
+            return sqlite3.SQLITE_OK
+
+        connection.set_authorizer(authorize)
+
+    register_sqlite(engine)
+    with pytest.raises(RuntimeError, match="foreign key enforcement"):
+        engine.connect().close()
