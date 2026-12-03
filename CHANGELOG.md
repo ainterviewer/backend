@@ -4,6 +4,35 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.10.49] - 2026-12-03
+
+### Features
+
+- (simulations) Delete selected runs and their interviews
+- (interviews) Export survey responses as one table
+- (survey) Rank between a fewest and a most number of options
+
+### Preview
+
+- [codebook] (analysis) Filter by survey answers to the question, not its position
+- [report] (analysis) Count report answers under the question they answered
+- [codebook] (analysis) Match and label explore and coding by question, not position
+
+### Internal
+
+- (services) Organize interview synthesis and clarify speech naming
+- Reorganize embeddings and media storage packages
+- (db) Group search and SQLite connection setup into subpackages
+- Drop the unused sqlite-vector extension
+- (db) Fetch backups through the platform repo
+- (deps) Bump ainterviewer to v0.9.1
+- (db) Share question ids across pre-version interview guides
+- (analysis) Pair survey answers with their questions in one place
+- (db) Store each message's section and question id
+- (analysis) Key questions by id, and positions only at the edges
+- (deps) Bump ainterviewer to v0.9.3
+- (db) Enforce foreign keys and use cascades for deletion
+
 ## [0.10.48] - 2026-11-29
 
 ### Internal
