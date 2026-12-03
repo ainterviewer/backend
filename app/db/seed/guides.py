@@ -142,10 +142,11 @@ def survey_controls() -> LocalizedInterviewGuide:
             ListItem(min_entries=1, max_entries=3),
         ),
         (
-            "Rank the improvements you value most.",
+            "Rank up to three improvements you value most.",
             RankingItem(
                 options=["Speed", "Trust", "Cost", "Accessibility"],
-                top_n=3,
+                min_entries=1,
+                max_entries=3,
                 shuffle_options=True,
             ),
         ),

@@ -48,11 +48,15 @@ def test_ranks_are_counted_per_option_best_ranked_first():
     assert [bar.label for bar in price.counts] == ["1", "2", "3", "4"]
 
 
-def test_a_top_n_ranking_counts_only_its_ranks_and_options_nobody_ranked_go_last():
-    item = RankingItem(options=OPTIONS, top_n=2)
+def test_a_bounded_ranking_counts_only_its_ranks_and_options_nobody_ranked_go_last():
+    item = RankingItem(options=OPTIONS, min_entries=1, max_entries=2)
     options = _ranking_options(
         item,
-        [_ranked(item, ["Brand", "Price"]), _ranked(item, ["Price", "Brand"])],
+        [
+            _ranked(item, ["Brand", "Price"]),
+            _ranked(item, ["Price", "Brand"]),
+            _ranked(item, ["Price"]),
+        ],
     )
     assert [option.label for option in options] == [
         "Price",
@@ -61,6 +65,7 @@ def test_a_top_n_ranking_counts_only_its_ranks_and_options_nobody_ranked_go_last
         "Delivery",
     ]
     assert all(len(option.counts) == 2 for option in options)
+    assert [bar.count for bar in options[0].counts] == [2, 1]
     assert options[2].n_ranked == 0 and options[2].mean_rank is None
 
 

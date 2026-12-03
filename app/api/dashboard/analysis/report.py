@@ -360,7 +360,7 @@ def _ranking_options(
     options were edited) falls back to matching the text against the
     authored options; an option matching neither is left out.
     """
-    ranks = item.ranked_count
+    ranks = item.most
     authored = index_options(item.options)
     counts = [[0] * ranks for _ in item.options]
     by_language: list[list[Counter[str]]] = [
