@@ -4,6 +4,12 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.10.50] - 2026-12-04
+
+### Features
+
+- (projects) Accept a title when cloning a project
+
 ## [0.10.49] - 2026-12-03
 
 ### Features
