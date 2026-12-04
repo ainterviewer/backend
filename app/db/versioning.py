@@ -3,12 +3,12 @@ last published one, judged by whether interviews remain comparable.
 
 - **Major**: something interviews already answered is gone or reshaped -- a
   section or question removed, a survey item's type, options (one removed) or
-  scale changed, or a question's conditions changed. Answers from either side
+  scale changed, or what a question's conditions check or do. Answers from either side
   of a major bump may not line up.
 - **Minor**: something was added or a setting changed -- a section, question
   or option added, items reordered or moved, probing and other question
-  settings, agent configs, prompt overrides, the languages offered (one marked
-  ready included). Every question earlier interviews answered is still there,
+  settings, what an end-interview condition shows last, agent configs, prompt
+  overrides, the languages offered (one marked ready included). Every question earlier interviews answered is still there,
   asked the same way.
 - **Patch**: text only -- wording, translations, consent, welcome, emails.
 
@@ -142,11 +142,16 @@ def _survey_bump(old: LocalizedQuestion, new: LocalizedQuestion) -> Bump:
 def _question_bump(old: LocalizedQuestion, new: LocalizedQuestion) -> Bump:
     bump = _survey_bump(old, new)
     # By id: a question's conditions are all checked whatever their order, so
-    # reordering them changes nothing about who is asked what.
-    if {c.id: _structure(c) for c in old.conditions} != {
-        c.id: _structure(c) for c in new.conditions
+    # reordering them changes nothing about who is asked what. What an
+    # end-interview condition shows last does not either: it is a setting.
+    if {c.id: _structure(c, exclude={"ending"}) for c in old.conditions} != {
+        c.id: _structure(c, exclude={"ending"}) for c in new.conditions
     }:
         bump = max(bump, Bump.MAJOR)
+    if {c.id: c.ending for c in old.conditions} != {
+        c.id: c.ending for c in new.conditions
+    }:
+        bump = max(bump, Bump.MINOR)
     settings = {"survey_item", "conditions"}
     if _structure(old, exclude=settings) != _structure(new, exclude=settings):
         bump = max(bump, Bump.MINOR)

@@ -57,7 +57,7 @@ SECTION_ID = "section_id"
 
 #: Fields that are text, per kind of entity. Anything not named here is a
 #: plain JSON value.
-_GUIDE_TEXTS = ("framing", "introduction", "outro", "alt_outro")
+_GUIDE_TEXTS = ("framing", "introduction", "outro")
 _SECTION_TEXTS = ("description",)
 _QUESTION_TEXTS = ("main_question", "description")
 _QUESTION_TEXT_LISTS = ("probes",)
@@ -726,7 +726,13 @@ def read_guide_data(doc: Doc) -> Json:
     A question whose section is gone (deleted while someone edited it) is
     left out: it has nowhere to be asked."""
     _meta, top, sections, questions = roots(doc)
-    data = _read_entity(top, _GUIDE_TEXTS)
+    data = {
+        key: value
+        for key, value in _read_entity(top, _GUIDE_TEXTS).items()
+        # A text the guide no longer has (`alt_outro`), in a doc seeded
+        # before: the next write from the server removes it.
+        if not isinstance(value, Map)
+    }
     timed = top.get("timed_messages")
     if isinstance(timed, Array):
         data["timed_messages"] = [

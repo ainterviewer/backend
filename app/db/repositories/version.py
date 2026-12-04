@@ -479,6 +479,12 @@ class VersionRepository(BaseRepository):
                 + " Write the questions, or delete them, before publishing.",
                 {},
             )
+        if unwritten := content.guide.missing_end_message_errors():
+            raise PublishError(
+                " ".join(e.message for e in unwritten)
+                + " Write the messages before publishing.",
+                {},
+            )
         if missing := missing_text(content):
             names = ", ".join(get_language_dict(lang)["name"] for lang in missing)
             raise PublishError(

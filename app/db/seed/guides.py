@@ -31,7 +31,7 @@ from ainterviewer.interview_guides.conditions import (
     QuestionContext,
 )
 from ainterviewer.interview_guides.references import Reference
-from ainterviewer.interview_guides.types import ConditionTrigger
+from ainterviewer.interview_guides.types import ConditionEnding, ConditionTrigger
 
 
 def discussion() -> LocalizedInterviewGuide:
@@ -77,7 +77,6 @@ def discussion() -> LocalizedInterviewGuide:
                 framing="A moderated discovery interview for a research-tool team.",
                 introduction="Thanks for joining. We are interested in your experience.",
                 outro="Thank you for sharing your perspective.",
-                alt_outro="Thanks for your time. We will end here.",
                 question_sections=[
                     QuestionSection(
                         description="Current workflow and consent.",
@@ -541,8 +540,15 @@ def _localize(
     return LocalizedInterviewGuide.from_rendered(rendered, structure="EN")
 
 
-def _when(action: ConditionAction, *blocks: ConditionBlock) -> Condition:
-    return Condition(blocks=list(blocks), action=action)
+def _when(
+    action: ConditionAction,
+    *blocks: ConditionBlock,
+    ending: ConditionEnding = ConditionEnding.OUTRO,
+    end_message: str | None = None,
+) -> Condition:
+    return Condition(
+        blocks=list(blocks), action=action, ending=ending, end_message=end_message
+    )
 
 
 def _reads(
@@ -591,8 +597,15 @@ def control_flow() -> LocalizedInterviewGuide:
         main_question="Do you consent to continue with this practice interview?",
         survey_item=RadioItem(options=["Yes", "No"]),
     )
+    # The three ways an end-interview condition can close: its own message
+    # here, nothing for the young student, the outro for "End now".
     consent.conditions = [
-        _when(ConditionAction.END_INTERVIEW, _reads(consent, _is("No")))
+        _when(
+            ConditionAction.END_INTERVIEW,
+            _reads(consent, _is("No")),
+            ending=ConditionEnding.MESSAGE,
+            end_message="The control-flow fixture ended early.",
+        )
     ]
     role = Question(
         main_question="Which description fits you best?",
@@ -738,6 +751,7 @@ def control_flow() -> LocalizedInterviewGuide:
                 ConditionAction.END_INTERVIEW,
                 _reads(role, _is("Student"), combine_next="AND"),
                 _reads(age, _is(16, "<")),
+                ending=ConditionEnding.NONE,
             )
         ],
     )
@@ -917,7 +931,6 @@ def control_flow() -> LocalizedInterviewGuide:
         framing="A deliberately branch-heavy guide for testing interview control flow.",
         introduction="This is a condition-control-flow fixture. Try different answers to explore each path.",
         outro="You reached the normal end of the control-flow fixture.",
-        alt_outro="The control-flow fixture ended early.",
         question_sections=[
             QuestionSection(
                 description="Eligibility and branch inputs.",
