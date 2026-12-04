@@ -4,6 +4,17 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.10.51] - 2026-12-04
+
+### Features
+
+- (seed) Add four-way mutually exclusive condition branch
+- (seed) Cover condition matching and action precedence
+
+### Preview
+
+- [interview_flow] (guide) Register interview flow preview feature
+
 ## [0.10.50] - 2026-12-04
 
 ### Features
