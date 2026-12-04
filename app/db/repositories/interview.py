@@ -3,7 +3,7 @@ import json
 import logging
 from collections.abc import Iterable, Sequence
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID
 
 from pydantic import UUID4
@@ -142,7 +142,9 @@ class InterviewRepository(BaseRepository):
             .limit(1)
         ).scalar_one_or_none()
 
-        # The runtime version it runs on for good: the default, for now.
+        # The runtime version it runs on: the one its content was frozen for,
+        # which `create_interview` (the route) passes with the guide it
+        # prepared. Otherwise the default.
         kwargs.setdefault(
             "runtime_version",
             self.session.execute(
@@ -182,19 +184,35 @@ class InterviewRepository(BaseRepository):
         )
         return self.session.execute(statement).scalar_one()
 
+    def runtime_guide(self, project_id: UUID4, interview_id: UUID4) -> dict[str, Any]:
+        """The interview's guide as its runtime version runs it."""
+        guide = self.session.execute(
+            select(InterviewTable.runtime_guide).where(
+                InterviewTable.project_id == project_id,
+                InterviewTable.id == interview_id,
+            )
+        ).scalar_one()
+        if guide is None:
+            raise ValueError(f"Interview {interview_id} has no runtime guide")
+        return guide
+
     def update_interview_guide(
         self,
         project_id: UUID4,
         interview_id: UUID4,
         interview_guide: InterviewGuide,
+        *,
+        runtime_guide: dict[str, Any],
     ):
+        """Replace the interview's guide: `interview_guide` in this library's
+        shape, `runtime_guide` as its runtime version runs it."""
         statement = (
             update(InterviewTable)
             .where(
                 InterviewTable.project_id == project_id,
                 InterviewTable.id == interview_id,
             )
-            .values(interview_guide=interview_guide)
+            .values(interview_guide=interview_guide, runtime_guide=runtime_guide)
         )
 
         self.session.execute(statement)

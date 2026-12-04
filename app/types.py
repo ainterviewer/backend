@@ -661,6 +661,10 @@ class ErrorCode(StrEnum):
     STALE_REVISION = "stale_revision"
     REVISION_REQUIRED = "revision_required"
     PROJECT_LANGUAGE = "project_language"
+    # The content uses something the runtime version it runs on lacks
+    # (`UnsupportedContent`), or that version's worker cannot be reached.
+    UNSUPPORTED_CONTENT = "unsupported_content"
+    RUNTIME_UNAVAILABLE = "runtime_unavailable"
     # The guide editor: a section added since the last save, which the server
     # does not have yet.
     SECTION_NOT_FOUND = "section_not_found"

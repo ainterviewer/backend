@@ -131,6 +131,15 @@ class CannotPublishError(ApiError):
     test_only: dict[str, str] = {}
 
 
+class UnsupportedContentError(ApiError):
+    """409 `unsupported_content`: what the content uses that the runtime
+    version it runs on cannot run, as paths into it
+    (`guide.question_sections.0.questions.1.foo`)."""
+
+    runtime_version: str
+    unsupported: list[str]
+
+
 class InvalidKeywordQueryError(ApiError):
     """400 `invalid_keyword_query`: where in the query it went wrong, as a
     zero-based offset, or null when the problem is the query as a whole."""

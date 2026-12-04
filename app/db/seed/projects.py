@@ -685,6 +685,10 @@ def _add_responses_for_project(
         interview = db.interviews.create_interview(
             project_id,
             interview_guide=guide,
+            # Never run, only read: the guide in this library's shape stands
+            # for the default runtime version's, as the cut-over migration
+            # copies it.
+            runtime_guide=guide.model_dump(mode="json"),
             interview_type=InterviewType.DISTRIBUTED,
             interviewer=Interviewer.AI,
             language=language,

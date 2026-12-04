@@ -14,6 +14,7 @@ from ..schemas.common import (
     CannotPublishError,
     InvalidKeywordQueryError,
     StaleRevisionError,
+    UnsupportedContentError,
 )
 
 #: A content write whose `If-Match` is behind (`ContentRevisionError`).
@@ -21,9 +22,19 @@ STALE_REVISION: dict[int | str, dict[str, Any]] = {
     412: {"model": StaleRevisionError, "description": "Stale revision"}
 }
 
-#: A publish refused while an offered language lacks text (`PublishError`).
+#: A publish refused while an offered language lacks text (`PublishError`), or
+#: while the content uses what its runtime version lacks (`UnsupportedContent`).
 CANNOT_PUBLISH: dict[int | str, dict[str, Any]] = {
-    409: {"model": CannotPublishError | ApiError, "description": "Conflict"}
+    409: {
+        "model": CannotPublishError | UnsupportedContentError | ApiError,
+        "description": "Conflict",
+    }
+}
+
+#: A test refused while the draft uses what its runtime version lacks
+#: (`UnsupportedContent`).
+UNSUPPORTED_CONTENT: dict[int | str, dict[str, Any]] = {
+    409: {"model": UnsupportedContentError | ApiError, "description": "Conflict"}
 }
 
 #: A keyword filter that does not parse or names no code (`KeywordQueryError`).

@@ -22,7 +22,10 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
 
 from ainterviewer import __version__ as lib_version
+from ainterviewer.compat import SCHEMA_VERSION
 from ainterviewer.events import (
+    GuideUpdated,
+    Init,
     InputEvent,
     InputKind,
     InputRequested,
@@ -60,6 +63,7 @@ from app.db.tables import (
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
+from app.runtime.payloads import prepare_guide
 from app.settings import app_settings
 from app.types import InterviewType, RuntimeVersionStatus
 
@@ -179,12 +183,18 @@ def interview(database):
     database.projects.update_guide(
         project_id, LocalizedInterviewGuide.from_rendered({"EN": _guide()}, "EN")
     )
-    database.versions.publish(project_id, user.id, None)
+    published = database.versions.publish(project_id, user.id, None)
 
+    # As the interview route makes it: prepared from the frozen copy.
+    runtime_version, payload = database.versions.frozen(project_id, published.id)
+    prepared = prepare_guide(runtime_version, payload, "EN")
     created = database.interviews.create_interview(
         project_id=project_id,
-        interview_guide=_guide(),
+        interview_guide=prepared.interview_guide,
+        runtime_guide=prepared.runtime_guide,
+        runtime_version=prepared.runtime_version,
         interview_type=InterviewType.DISTRIBUTED,
+        content_version_id=published.id,
     )
     return project_id, created.id
 
@@ -571,3 +581,57 @@ async def test_a_session_waiting_on_the_respondent_stops_at_once():
 
     # Nothing can be on its way while the worker waits for an answer.
     assert time.monotonic() - started < ai.DRAIN_IDLE
+
+
+# ── Frozen content ──────────────────────────────────────────────────────────
+
+
+def test_init_hands_the_worker_its_frozen_content_as_stored():
+    frozen = {
+        # In the runtime version's own shape, whatever this library's is.
+        "guide": {"question_sections": [], "from_the_future": True},
+        "agent_configs": {"probing": {"model": "m"}},
+        "prompt_overrides": {"probing_agent/system_prompt.jinja": "x"},
+    }
+    start = ai.SessionStart(
+        Init.model_construct(
+            project_id=uuid.uuid4(), interview_id=uuid.uuid4(), language="DA"
+        ),
+        frozen=frozen,
+    )
+
+    init = start.for_worker(SCHEMA_VERSION)
+
+    assert {key: init[key] for key in frozen} == frozen
+    assert (init["type"], init["language"]) == ("init", "DA")
+    assert init["schema_version"] == SCHEMA_VERSION
+    assert init["history"] == []
+
+
+@pytest.mark.anyio
+async def test_a_guide_the_engine_extends_is_kept_in_both_shapes(database, interview):
+    project_id, interview_id = interview
+
+    class Respondent:
+        async def send(self, frame):
+            pass
+
+    sink = EventSink(
+        respondent=Respondent(),  # ty:ignore[invalid-argument-type]
+        db=database,
+        project_id=project_id,
+        interview_id=interview_id,
+        last_message_id=0,
+        time_spent=lambda: 0,
+        embedder=None,
+    )
+    extended = _guide()
+    # A section of its own: its ids are new.
+    extended.question_sections.append(_guide().question_sections[0])
+    event = GuideUpdated(guide=extended).model_dump(mode="json")
+
+    await sink.handle(event)
+
+    row, _ = stored(database, interview_id)
+    assert row.runtime_guide == event["guide"]
+    assert row.interview_guide == extended

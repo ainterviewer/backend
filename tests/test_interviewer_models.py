@@ -153,16 +153,18 @@ def test_duplicate_models_are_one_run(session):
 def test_the_interview_agents_move_and_the_interviewee_stays():
     configs = AgentConfigs()
     configs.probing.temperature = 0.2
+    frozen = configs.model_dump(mode="json")
 
-    moved = with_interviewer_model(configs, TEST_ONLY_MODEL)
+    moved = with_interviewer_model(frozen, TEST_ONLY_MODEL)
 
-    assert moved.probing.model == moved.security.model == TEST_ONLY_MODEL
-    assert moved.history.model == moved.reformulation.model == TEST_ONLY_MODEL
-    assert moved.answering.model == configs.answering.model
-    assert moved.visual.model == configs.visual.model
-    assert moved.probing.temperature == 0.2
-    # A copy: the project's configs are not touched.
-    assert configs.probing.model != TEST_ONLY_MODEL
+    assert moved["probing"]["model"] == moved["security"]["model"] == TEST_ONLY_MODEL
+    assert moved["history"]["model"] == moved["reformulation"]["model"]
+    assert moved["history"]["model"] == TEST_ONLY_MODEL
+    assert moved["answering"]["model"] == configs.answering.model
+    assert moved["visual"]["model"] == configs.visual.model
+    assert moved["probing"]["temperature"] == 0.2
+    # A copy: the frozen configs are not touched.
+    assert frozen["probing"]["model"] != TEST_ONLY_MODEL
 
 
 def test_the_interview_reads_its_runs_model(session):

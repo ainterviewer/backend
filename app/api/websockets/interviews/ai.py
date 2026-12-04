@@ -6,6 +6,7 @@
 # improves unstable connections
 
 import asyncio
+import copy
 import json
 import time
 from collections.abc import Awaitable, Callable, Sequence
@@ -18,7 +19,6 @@ from uvicorn.config import logger
 from websockets.asyncio.client import ClientConnection, connect
 from websockets.exceptions import ConnectionClosed, InvalidHandshake
 
-from ainterviewer.agents.config import AgentConfigs
 from ainterviewer.compat import downgrade_event
 from ainterviewer.events import Error, ErrorCode, Init, InputRequested, InterviewEnded
 from ainterviewer.exceptions import UnavailableReason
@@ -27,9 +27,9 @@ from ainterviewer.types import InterviewStatus
 
 from ....db.crud import InterviewDataBase
 from ....db.repositories.errors import InterviewGoneError, NotPublishedError
-from ....db.repositories.project import ContentSource
 from ....dependencies import DBSession
 from ....runtime.history import history_records
+from ....runtime.payloads import as_agent_configs
 from ....runtime.workers import WorkerFailed, WorkerUnavailable, check_worker, run_url
 from ....services import inference_warmup
 from ....services.embeddings.client import embedding_client
@@ -46,14 +46,47 @@ from .replay import replay_history, resume_message
 _KEEP_OWN_MODEL = frozenset({"answering", "visual"})
 
 
-def with_interviewer_model(agent_configs: AgentConfigs, model: str) -> AgentConfigs:
-    """`agent_configs` with every interview agent on `model`
-    (`TestRunTable.interviewer_model`); temperatures and prompts stay."""
-    configs = agent_configs.model_copy(deep=True)
-    for name in AgentConfigs.model_fields:
-        if name not in _KEEP_OWN_MODEL:
-            getattr(configs, name).model = model
+def with_interviewer_model(agent_configs: dict[str, Any], model: str) -> dict[str, Any]:
+    """Frozen `agent_configs` with every interview agent on `model`
+    (`TestRunTable.interviewer_model`); temperatures and prompts stay.
+
+    Edits the runtime version's own JSON, through the one field every agent's
+    config has in every version, `model`."""
+    configs = copy.deepcopy(agent_configs)
+    for name, config in configs.items():
+        if name not in _KEEP_OWN_MODEL and isinstance(config, dict):
+            config["model"] = model
     return configs
+
+
+#: What `Init` carries frozen in the runtime version's own shape, sent as
+#: stored: everything else in it is converted to the worker's schema version.
+_FROZEN = frozenset({"guide", "agent_configs", "prompt_overrides"})
+
+
+@dataclass
+class SessionStart:
+    """The `Init` of one session: the frozen guide, agent configs and prompt
+    overrides as the runtime version takes them, and the rest in this
+    library's shape."""
+
+    envelope: Init
+    frozen: dict[str, Any]
+
+    @property
+    def project_id(self):
+        return self.envelope.project_id
+
+    @property
+    def interview_id(self):
+        return self.envelope.interview_id
+
+    def for_worker(self, schema_version: int) -> dict[str, Any]:
+        envelope = downgrade_event(
+            self.envelope.model_dump(mode="json", exclude=set(_FROZEN)),
+            schema_version,
+        )
+        return {**envelope, **self.frozen}
 
 
 router = APIRouter(prefix="/ws", tags=["interviews"])
@@ -335,24 +368,19 @@ async def _run_interview(
     # back to the project default ran Danish interviews with English agents.
     language = interview.language
 
-    # The agent configs and prompt overrides of the version the interview
-    # runs, so republishing mid-interview does not change how it is probed.
-    # Interviews from before versions existed (and tests whose snapshot was
-    # pruned) take the published version's, or the draft's if nothing is.
-    # The guide itself lives on the interview row. `or_default` because they
-    # are the same in every language: one removed since the interview began
-    # must not stop it.
-    source: ContentSource = interview.content_version_id or "published"
+    # The agent configs and prompt overrides the interview runs with, frozen
+    # with the version it was created from, so republishing mid-interview
+    # does not change how it is probed. Interviews from before versions
+    # existed take the published version's.
     try:
-        project_localization = db.projects.get_project_localization(
-            project_id, language, source=source, or_default=True
+        _, payload = db.versions.frozen(
+            project_id,
+            interview.content_version_id or db.versions.published(project_id).id,
         )
-    except NotPublishedError:
-        project_localization = db.projects.get_project_localization(
-            project_id, language, or_default=True
-        )
+    except (NotPublishedError, ValueError) as error:
+        raise RuntimeError(f"Interview {interview_id} has no frozen content") from error
 
-    agent_configs = project_localization.agent_configs
+    agent_configs = payload["agent_configs"]
     # A test run comparing models puts every interview agent on its model.
     if interviewer_model := db.tests.interviewer_model(interview_id):
         agent_configs = with_interviewer_model(agent_configs, interviewer_model)
@@ -391,22 +419,27 @@ async def _run_interview(
     # Booting the self-hosted model now, if it is down, overlaps the boot
     # with whatever the respondent reads before the first call: a test's
     # welcome screen, the question in front of someone resuming.
-    inference_warmup.warm_up(agent_configs)
+    inference_warmup.warm_up(as_agent_configs(agent_configs, payload["schema_version"]))
 
     async def run(interview) -> None:
         await _relay(
             respondent=respondent,
             db=db,
-            init=Init(
-                project_id=project_id,
-                interview_id=interview_id,
-                language=language,
-                guide=interview.interview_guide,
-                agent_configs=agent_configs,
-                prompt_overrides=project_localization.prompt_overrides,
-                history=history_records(interview.messages),
-                referable_values=external_params or {},
-                previous_time_spent=interview.total_time_spent,
+            init=SessionStart(
+                # The guide is read anew each session: the engine extends it.
+                Init.model_construct(
+                    project_id=project_id,
+                    interview_id=interview_id,
+                    language=language,
+                    history=history_records(interview.messages),
+                    referable_values=external_params or {},
+                    previous_time_spent=interview.total_time_spent,
+                ),
+                frozen={
+                    "guide": db.interviews.runtime_guide(project_id, interview_id),
+                    "agent_configs": agent_configs,
+                    "prompt_overrides": payload["prompt_overrides"],
+                },
             ),
             last_message_id=max(
                 (message.message_id for message in interview.messages), default=0
@@ -444,7 +477,7 @@ async def _relay(
     *,
     respondent: WebsocketMessageHandler,
     db: InterviewDataBase,
-    init: Init,
+    init: SessionStart,
     last_message_id: int,
 ) -> None:
     """Run one session of the interview on its runtime version's worker,
@@ -487,11 +520,7 @@ async def _relay(
 
         async with engine:
             # Everything sent is in the worker's own schema version.
-            await engine.send(
-                json.dumps(
-                    downgrade_event(init.model_dump(mode="json"), worker.schema_version)
-                )
-            )
+            await engine.send(json.dumps(init.for_worker(worker.schema_version)))
             try:
                 await _pump(
                     engine,

@@ -301,7 +301,8 @@ def test_a_question_for_an_unsaved_section_is_told_apart(setup):
     assert response.json()["code"] == "section_not_found"
 
 
-# A test started part-way through the guide (app/services/guide_start.py).
+# A test started part-way through the guide, cut by its worker
+# (`ainterviewer.interview_guides.start`).
 
 
 def _draft_question_id(engine, project_id):

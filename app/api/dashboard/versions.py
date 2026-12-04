@@ -7,6 +7,7 @@ how a publish is numbered.
 from typing import Annotated
 
 from fastapi import APIRouter, HTTPException, Query, Response
+from fastapi.concurrency import run_in_threadpool
 from pydantic import UUID4
 from sqlalchemy.exc import NoResultFound
 
@@ -127,7 +128,10 @@ async def save_content_version(
     await content_rooms.flush(project_id)
     db.versions.check_revision(project_id, revision)
     if request.publish:
-        published = db.versions.publish(
+        # Freezes the draft for its runtime version, which asks that
+        # version's worker: off the event loop.
+        published = await run_in_threadpool(
+            db.versions.publish,
             project_id,
             jwt.user_id,
             request.label,

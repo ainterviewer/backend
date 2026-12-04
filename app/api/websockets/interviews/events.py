@@ -133,8 +133,13 @@ class EventSink:
                     await self.embedder.embed_chunk(event.chunk)
 
             case GuideUpdated():
+                # Both copies: the worker's own, which the next session's
+                # `Init` hands back, and this library's, upgraded.
                 self.db.interviews.update_interview_guide(
-                    self.project_id, self.interview_id, event.guide
+                    self.project_id,
+                    self.interview_id,
+                    event.guide,
+                    runtime_guide=data["guide"],
                 )
 
             case Progress():

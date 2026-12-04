@@ -13,6 +13,7 @@ from fastapi import (
     UploadFile,
 )
 from fastapi import Path as URLPath
+from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 from jose.exceptions import JWTError
 from pydantic import UUID4, ValidationError
@@ -35,6 +36,7 @@ from ..dependencies import (
     verify_test_share,
 )
 from ..errors import AppError
+from ..runtime.payloads import prepare_guide
 from ..schemas.common import MediaUploadResponse
 from ..schemas.interviews import (
     InterviewCreate,
@@ -51,7 +53,6 @@ from ..schemas.projects import (
 from ..schemas.reports import MessageReportCreate, MessageReportPublic
 from ..services import inference_warmup
 from ..services.audio import SpeechNotConfigured, SpeechUnavailable, generate_speech
-from ..services.guide_start import StartPointError, start_guide_at
 from ..settings import app_settings
 from ..storage import interviews as interview_storage
 from ..types import (
@@ -64,6 +65,7 @@ from ..types import (
     build_external_params_model,
 )
 from ..utils import generate_random_filename
+from .errors import UNSUPPORTED_CONTENT
 from .files import file_response, safe_suffix
 
 CHUNK_SIZE = 1024 * 1024
@@ -267,7 +269,7 @@ async def enter_experiment(
     return ExperimentEntryResponse(project_id=assignment.project_id)
 
 
-@router.post("/projects/{project_id}/{lang}/interviews")
+@router.post("/projects/{project_id}/{lang}/interviews", responses=UNSUPPORTED_CONTENT)
 async def create_interview(
     request: Request,
     new_interview: InterviewCreate,
@@ -349,7 +351,12 @@ async def create_interview(
         # What editors see, not what their rooms last saved. A doc that does
         # not validate is not saved: the test runs the last valid draft.
         await content_rooms.flush(project_id)
-        source = db.versions.snapshot(project_id, ContentVersionKind.TEST).id
+        # Frozen for its runtime version on the way, which asks that
+        # version's worker: off the event loop.
+        snapshot = await run_in_threadpool(
+            db.versions.snapshot, project_id, ContentVersionKind.TEST
+        )
+        source = snapshot.id
 
     # FIXME: A language the project does not offer should let the respondent
     # pick one instead of falling back to the default
@@ -357,32 +364,29 @@ async def create_interview(
         project_id, lang, source=source, or_default=True
     )
 
-    if not (interview_guide := project_localization.interview_guide):
+    if not project_localization.interview_guide:
         raise ValueError("Interview guide is not set")
 
     # A test has no preflight to warm up from, and a link with no consent
     # comes straight here.
     inference_warmup.warm_up(project_localization.agent_configs)
 
-    # Cut before shuffling: the start point means "from here on" in the order
-    # the guide was written, not wherever a shuffle happened to put it.
-    start_question_id = None
-    if starts_part_way:
-        try:
-            start_question_id = start_guide_at(
-                interview_guide,
-                section_id=new_interview.start_section_id,
-                question_id=new_interview.start_question_id,
-            )
-        except StartPointError as exc:
-            raise HTTPException(status_code=422, detail=str(exc))
-
-    # Apply shuffling before the interview is created, to store the shuffled
-    # state
-    interview_guide.shuffle()
-
-    if new_interview.synthetic_test_type == TestType.FIXED_ANSWERS:
-        interview_guide.reduce()
+    # The interview's own guide is made by the runtime version the content
+    # was frozen for, from that frozen copy: cut to the start point, shuffled,
+    # and reduced to one probe per question for fixed answers.
+    assert project_localization.content_version_id is not None
+    runtime_version, payload = db.versions.frozen(
+        project_id, project_localization.content_version_id
+    )
+    prepared = await run_in_threadpool(
+        prepare_guide,
+        runtime_version,
+        payload,
+        project_localization.language,
+        start_section_id=new_interview.start_section_id,
+        start_question_id=new_interview.start_question_id,
+        reduce=new_interview.synthetic_test_type == TestType.FIXED_ANSWERS,
+    )
 
     participant_id = new_interview.participant_id
     if participant_id is None and new_interview.pid is not None:
@@ -433,7 +437,9 @@ async def create_interview(
 
     interview = db.interviews.create_interview(
         project_id,
-        interview_guide=interview_guide,
+        interview_guide=prepared.interview_guide,
+        runtime_guide=prepared.runtime_guide,
+        runtime_version=prepared.runtime_version,
         interview_type=new_interview.interview_type,
         interviewer=new_interview.interviewer,
         test_run_id=new_interview.test_run_id,
@@ -445,7 +451,7 @@ async def create_interview(
         participant_id=participant_id,
         experiment_id=assignment.experiment_id if assignment else None,
         content_version_id=project_localization.content_version_id,
-        start_question_id=start_question_id,
+        start_question_id=prepared.start_question_id,
         via_share_link=via_share_link,
         redirects_on_completion=redirects_on_completion,
     )

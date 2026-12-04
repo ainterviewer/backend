@@ -4,6 +4,11 @@ The draft is `projectcontent`; a version is an immutable copy of its content
 columns (`ContentColumns`) in `projectcontentversion`. Respondents read the
 version `projectcontent.published_version_id` points at, test interviews a
 snapshot of the draft, and the editor the draft itself.
+
+The versions interviews run -- published ones and test snapshots -- also hold
+their content frozen for the runtime version they run on
+(`app/runtime/payloads.py`), confirmed by that version's worker when they are
+written.
 """
 
 import copy
@@ -13,7 +18,7 @@ from typing import Any
 
 from pydantic import UUID4, BaseModel
 from pydantic_core import to_jsonable_python
-from sqlalchemy import delete, exists, func, select
+from sqlalchemy import delete, exists, func, or_, select
 
 from ainterviewer.agents.config import AgentConfigs
 from ainterviewer.settings import settings as lib_settings
@@ -25,6 +30,7 @@ from ...distribution import (
     switch_test_only,
     uses_of_test_only,
 )
+from ...runtime.payloads import freeze
 from ...schemas.content import (
     ContentDraftPublic,
     ContentStatus,
@@ -47,6 +53,7 @@ from .errors import (
     NotPublishedError,
     PublishError,
 )
+from .runtime import RuntimeRepository
 
 #: What the publish refusal calls a part whose doc has errors.
 _PAGE_NAMES = {
@@ -215,6 +222,19 @@ class VersionRepository(BaseRepository):
         version's, None while nothing is published."""
         version = self._content(project_id).published_version
         return version.agent_configs if version is not None else None
+
+    def frozen(
+        self, project_id: UUID4, version_id: UUID4
+    ) -> tuple[str, dict[str, Any]]:
+        """The runtime version a version runs on, and its content frozen for
+        it. Every version an interview runs has both."""
+        version = self._version(project_id, version_id)
+        if version.runtime_version is None or version.runtime_payload is None:
+            raise ValueError(
+                f"Version {version.version_no} of project {project_id} is not "
+                "frozen for a runtime version"
+            )
+        return version.runtime_version, version.runtime_payload
 
     def check_revision(
         self, project_id: UUID4, revision: int, part: ContentPart | None = None
@@ -392,22 +412,49 @@ class VersionRepository(BaseRepository):
         snapshot, and none at all when the draft is what was published. A
         manual or published one is always written: it records who saved what
         and when, which reusing an older row would lose.
+
+        A version interviews run (`publish`, `test`) is frozen for the
+        runtime version the draft publishes to, and a test reuses a version
+        only if it was frozen for the same one, or not frozen yet. Raises
+        `UnsupportedContent` and `RuntimeUnavailable` (app/runtime/payloads.py)
+        before anything is written.
         """
         content = self._content(project_id)
         digest = content_hash(content)
+        runs = kind in (ContentVersionKind.PUBLISH, ContentVersionKind.TEST)
+        target = (
+            RuntimeRepository(self.session).target_version(project_id) if runs else None
+        )
         if kind.is_automatic:
-            existing = self.session.execute(
-                select(ProjectContentVersionTable)
-                .where(
-                    ProjectContentVersionTable.project_id == project_id,
-                    ProjectContentVersionTable.content_hash == digest,
+            reusable = select(ProjectContentVersionTable).where(
+                ProjectContentVersionTable.project_id == project_id,
+                ProjectContentVersionTable.content_hash == digest,
+            )
+            if target is not None:
+                reusable = reusable.where(
+                    or_(
+                        ProjectContentVersionTable.runtime_version == target,
+                        ProjectContentVersionTable.runtime_version.is_(None),
+                    )
                 )
-                .order_by(ProjectContentVersionTable.version_no.desc())
-                .limit(1)
+            existing = self.session.execute(
+                reusable.order_by(ProjectContentVersionTable.version_no.desc()).limit(1)
             ).scalar_one_or_none()
             if existing is not None:
+                if target is not None and existing.runtime_version is None:
+                    # Frozen once, from the same content: the version itself
+                    # does not change.
+                    existing.runtime_payload = freeze(existing, target)
+                    existing.runtime_version = target
+                    self.session.flush()
                 return existing
+
+        payload = None if target is None else freeze(content, target)
         version = self._write(content, kind, label, user_id, digest)
+        if target is not None:
+            version.runtime_version = target
+            version.runtime_payload = payload
+            self.session.flush()
         if kind.is_automatic:
             self.prune(project_id)
         return version

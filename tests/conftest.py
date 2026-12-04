@@ -63,3 +63,38 @@ def no_inference_warm_up(monkeypatch):
     from app.settings import app_settings
 
     monkeypatch.setattr(app_settings.services.inference, "warm_up", False)
+
+
+@pytest.fixture(autouse=True)
+def default_runtime_version(monkeypatch):
+    """With no default runtime version stored -- a test's database is made by
+    `create_all`, not by the migration that seeds one -- the default is the
+    runtime version of the worker the tests run on (`worker_in_process`).
+    Publishing and starting an interview need one to freeze content for."""
+    from ainterviewer.worker.server import RUNTIME_VERSION
+    from app.db.repositories.runtime import RuntimeRepository
+
+    stored = RuntimeRepository.default_version
+    monkeypatch.setattr(
+        RuntimeRepository,
+        "default_version",
+        lambda self: stored(self) or RUNTIME_VERSION,
+    )
+
+
+@pytest.fixture(autouse=True)
+def worker_in_process(monkeypatch):
+    """Requests to a runtime version's worker go to the worker app of the
+    library the backend pins, in process: freezing content, preparing a
+    guide. Sessions (`/run`) need a real server; `tests/test_relay.py` runs
+    one."""
+    from fastapi.testclient import TestClient
+
+    from ainterviewer.worker.server import app as worker_app
+    from app.runtime import workers
+
+    monkeypatch.setattr(
+        workers,
+        "http_client",
+        lambda version: TestClient(worker_app, base_url=workers.worker_url(version)),
+    )

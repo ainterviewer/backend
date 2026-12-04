@@ -770,6 +770,15 @@ class ProjectContentVersionTable(ContentColumns, Base):
     )
     created_at: Mapped[datetime.datetime] = mapped_column(default=now)
 
+    #: The runtime version this content runs on, and the content frozen in
+    #: exactly the shape that version accepts (`app/runtime/payloads.py`):
+    #: the guide per language, the agent configs and the prompt overrides.
+    #: Set on the versions interviews run, `publish` and `test`, and NULL on
+    #: the rest. Plain JSON, never read through this library's models: the
+    #: shape is the runtime version's, which may be older.
+    runtime_version: Mapped[str | None] = mapped_column(default=None)
+    runtime_payload: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
+
     created_by: Mapped[Optional["UserTable"]] = relationship()
 
 
@@ -1142,9 +1151,16 @@ class InterviewTable(Base):
         ),
     )
 
+    #: The interview's own guide in this library's shape: rendered, shuffled,
+    #: in the order of `runtime_guide`. What the dashboard, analysis and
+    #: exports read, and where the message rows' positions point.
     interview_guide: Mapped[InterviewGuide] = mapped_column(
         PydanticJSONB(InterviewGuide)
     )
+    #: The same guide as its runtime version runs it, from that version's
+    #: `/prepare`: plain JSON in that version's shape, handed to its worker
+    #: and never read here. NULL only for interviews from before workers.
+    runtime_guide: Mapped[dict[str, Any] | None] = mapped_column(JSON, default=None)
     language: Mapped[LanguageCode] = mapped_column(LanguageType, default="EN")
     type: Mapped[InterviewType] = mapped_column(SQLEnum(InterviewType))
     interviewer: Mapped[Interviewer] = mapped_column(
