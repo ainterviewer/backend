@@ -39,6 +39,7 @@ from app.db.tables import (
     UserTable,
 )
 from app.db.versioning import Bump, classify
+from app.errors import AppError
 from app.types import ContentPart, ContentVersionKind, InterviewType
 
 
@@ -646,7 +647,10 @@ def test_a_copy_can_start_from_a_version(db):
     saved = database.versions.save_version(project_id, user_id, None)
 
     from_launch = database.projects.clone_project(project_id, user_id, launch.id)
-    from_saved = database.projects.clone_project(project_id, user_id, saved.id)
+    from_saved = database.projects.clone_project(
+        project_id, user_id, saved.id, title="Pilot"
+    )
+    assert from_saved.title == "Pilot"
 
     assert database.projects.get_guide(from_launch.id).introduction == {"EN": "Hello"}
     assert from_launch.cloned_from_version_id == launch.id
@@ -658,6 +662,19 @@ def test_a_copy_can_start_from_a_version(db):
     ]
     # The source's draft is left alone.
     assert database.projects.get_guide(project_id).introduction == {"EN": "Draft"}
+
+
+def test_clone_title_conflict_can_be_retried_without_an_extra_copy(db):
+    database, project_id, user_id = db
+    with pytest.raises(AppError) as conflict:
+        database.projects.clone_project(project_id, user_id, title="p")
+    assert conflict.value.status == 409
+    copy = database.projects.clone_project(project_id, user_id, title="Field study")
+    assert copy.title == "Field study"
+    assert sorted(database.session.scalars(select(ProjectTable.title))) == [
+        "Field study",
+        "p",
+    ]
 
 
 def test_a_copy_cannot_start_from_another_projects_version(db):

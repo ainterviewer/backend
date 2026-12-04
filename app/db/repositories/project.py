@@ -29,6 +29,7 @@ from ainterviewer.utils import get_language_dict, now
 
 from ...auth import generate_verification_token, hash_token
 from ...collab.guide_doc import merge_guide_data
+from ...errors import AppError
 from ...schemas.common import normalize_email
 from ...schemas.content import ProjectLocalizationPublic
 from ...schemas.projects import (
@@ -611,6 +612,8 @@ class ProjectRepository(BaseRepository):
         project_id: UUID4,
         owner_id: UUID4,
         version_id: UUID4 | None = None,
+        *,
+        title: str | None = None,
     ) -> ProjectPublic:
         """
         Copies a project with its content and test setups, but not its
@@ -640,7 +643,9 @@ class ProjectRepository(BaseRepository):
         new_project: ProjectTable | None = None
 
         while True:
-            if copy_attempt == 0:
+            if title is not None:
+                clone_title = title
+            elif copy_attempt == 0:
                 clone_title = f"{base_title} (Copy)"
             else:
                 clone_title = f"{base_title} (Copy {copy_attempt + 1})"
@@ -664,10 +669,16 @@ class ProjectRepository(BaseRepository):
                 constraint_name = getattr(
                     getattr(exc.orig, "diag", None), "constraint_name", None
                 )
-                if constraint_name and constraint_name != "title":
+                if constraint_name != "title" and str(exc.orig) != (
+                    "UNIQUE constraint failed: project.title, project.folder_id"
+                ):
                     raise
+                if title is not None:
+                    raise AppError(
+                        "A project with this title already exists in this folder.",
+                        status=409,
+                    ) from exc
                 copy_attempt += 1
-                continue
 
         assert new_project is not None
 

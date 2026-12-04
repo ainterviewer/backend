@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from datetime import datetime
-from typing import Any
+from typing import Annotated, Any
 
-from pydantic import UUID4, Field, field_validator
+from pydantic import UUID4, Field, StringConstraints, field_validator
 
 from ainterviewer.types import LanguageCode, LanguageDict
 
@@ -232,6 +232,9 @@ class MoveProjectRequest(Schema):
 
 
 class ProjectCloneRequest(Schema):
+    title: (
+        Annotated[str, StringConstraints(strip_whitespace=True, min_length=1)] | None
+    ) = None
     #: A version of the source project to copy the content from, instead of
     #: its draft. The copy's history starts afresh either way.
     version_id: UUID4 | None = None

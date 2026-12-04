@@ -407,12 +407,20 @@ def test_a_project_is_copied_from_its_draft_or_one_of_its_versions(setup):
     url = f"/api/projects/{project_id}/clone"
 
     from_draft = client.post(url, cookies=cookies)
-    from_launch = client.post(url, json={"version_id": launch["id"]}, cookies=cookies)
+    from_launch = client.post(
+        url, json={"version_id": launch["id"], "title": "  Pilot  "}, cookies=cookies
+    )
+    duplicate = client.post(url, json={"title": "Pilot"}, cookies=cookies)
+    blank = client.post(url, json={"title": "  "}, cookies=cookies)
     unknown = client.post(url, json={"version_id": str(uuid4())}, cookies=cookies)
 
     assert from_draft.status_code == 200
     assert from_draft.json()["cloned_from_project_id"] == str(project_id)
     assert from_draft.json()["cloned_from_version_id"] is None
+    assert from_draft.json()["title"] == "p (Copy)"
+    assert from_launch.json()["title"] == "Pilot"
+    assert duplicate.status_code == 409
+    assert blank.status_code == 422
     assert from_launch.json()["cloned_from_version_id"] == launch["id"]
     assert unknown.status_code == 404
     history = client.get(

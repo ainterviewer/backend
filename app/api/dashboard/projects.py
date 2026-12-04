@@ -180,7 +180,10 @@ async def clone_project(
         await content_rooms.flush(project_id)
     try:
         new_project = db.projects.clone_project(
-            project_id, owner_id=jwt.user_id, version_id=version_id
+            project_id,
+            owner_id=jwt.user_id,
+            version_id=version_id,
+            title=body.title if body else None,
         )
     except NoResultFound as exc:
         raise HTTPException(status_code=404, detail="No such version") from exc
