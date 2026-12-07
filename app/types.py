@@ -58,6 +58,9 @@ class PreviewFeature(StrEnum):
     SAFETY = "safety"
     #: Inspecting the interview guide as an interactive flow diagram.
     INTERVIEW_FLOW = "interview_flow"
+    #: Webhooks and API keys for a folder's partners: being told about
+    #: interviews as they start and end, and fetching them with a key.
+    PARTNER_API = "partner_api"
 
 
 def _known_preview_features(value: Any) -> Any:
