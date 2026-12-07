@@ -64,6 +64,7 @@ from ..types import (
     ContentError,
     ContentPart,
     ContentVersionKind,
+    DeliveryStatus,
     EmbeddingTask,
     ExperimentAllocation,
     ExternalParam,
@@ -77,6 +78,7 @@ from ..types import (
     Scope,
     TestRunStatus,
     VerificationPurpose,
+    WebhookEvent,
 )
 from ._extra import PydanticJSONB
 from .types import AppDateTime, LanguageType
@@ -415,6 +417,108 @@ class ProjectFolderTable(Base):
     collaborator_invites: Mapped[list["CollaboratorInviteTable"]] = relationship(
         back_populates="folder", cascade="all, delete-orphan"
     )
+    webhook_endpoints: Mapped[list["WebhookEndpointTable"]] = relationship(
+        back_populates="folder", cascade="all, delete-orphan"
+    )
+
+
+############
+# Webhooks #
+############
+
+
+class WebhookEndpointTable(Base):
+    """A partner's URL that is told about a folder's interviews.
+
+    Scoped to a folder, like collaborators and participants: a partner is
+    configured once per study programme, and `project_ids` narrows it to some
+    of the folder's projects. See docs/plans/webhooks.md.
+    """
+
+    __tablename__ = "webhook_endpoint"
+
+    folder_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projectfolder.id", ondelete="CASCADE"), index=True
+    )
+    #: The folder's projects it is told about; NULL for all of them, those
+    #: added later included.
+    project_ids: Mapped[list[uuid.UUID] | None] = mapped_column(
+        PydanticJSONB(list[uuid.UUID] | None), default=None
+    )
+    url: Mapped[str] = mapped_column()
+    #: The HMAC key deliveries are signed with. Stored as is, because signing
+    #: needs it; it is no credential into our API.
+    secret: Mapped[str] = mapped_column()
+    events: Mapped[list[WebhookEvent]] = mapped_column(
+        PydanticJSONB(list[WebhookEvent])
+    )
+    enabled: Mapped[bool] = mapped_column(default=True, server_default=sa.true())
+    description: Mapped[str | None] = mapped_column(default=None)
+    #: Also tell it about manual test interviews, share-link pilots included.
+    #: Synthetic tests are never sent.
+    include_tests: Mapped[bool] = mapped_column(
+        default=False, server_default=sa.false()
+    )
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), index=True, default=None
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    last_updated: Mapped[datetime.datetime | None] = mapped_column(
+        default=now, onupdate=now
+    )
+    #: Failed deliveries in a row; enough of them disable the endpoint.
+    consecutive_failures: Mapped[int] = mapped_column(default=0)
+    disabled_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    disabled_reason: Mapped[str | None] = mapped_column(default=None)
+
+    folder: Mapped["ProjectFolderTable"] = relationship(
+        back_populates="webhook_endpoints"
+    )
+    deliveries: Mapped[list["WebhookDeliveryTable"]] = relationship(
+        back_populates="endpoint", cascade="all, delete-orphan"
+    )
+
+
+class WebhookDeliveryTable(Base):
+    """One event to send to one endpoint: the outbox the dispatcher drains.
+
+    Written in the same transaction as the status change it reports, so an
+    event is never sent for a change that rolled back nor lost for one that
+    committed. `payload` is frozen then: a retry hours later sends what was
+    true when it happened.
+    """
+
+    __tablename__ = "webhook_delivery"
+    __table_args__ = (
+        Index("ix_webhook_delivery_due", "status", "next_attempt_at"),
+        Index("ix_webhook_delivery_endpoint_created_at", "endpoint_id", "created_at"),
+    )
+
+    endpoint_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("webhook_endpoint.id", ondelete="CASCADE"), index=True
+    )
+    #: Cascades: the payload holds the interview's external params, often a
+    #: panel's respondent id, which must not outlive a deletion. NULL only for
+    #: an endpoint's test deliveries.
+    interview_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("interview.id", ondelete="CASCADE"), index=True, default=None
+    )
+    event: Mapped[WebhookEvent] = mapped_column(SQLEnum(WebhookEvent))
+    payload: Mapped[dict[str, Any]] = mapped_column(JSON)
+    status: Mapped[DeliveryStatus] = mapped_column(
+        SQLEnum(DeliveryStatus), default=DeliveryStatus.PENDING
+    )
+    attempts: Mapped[int] = mapped_column(default=0)
+    next_attempt_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    #: When a dispatcher claimed it; the lease an `IN_FLIGHT` row is
+    #: recovered by.
+    claimed_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    last_response_code: Mapped[int | None] = mapped_column(default=None)
+    last_error: Mapped[str | None] = mapped_column(Text, default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    delivered_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+
+    endpoint: Mapped["WebhookEndpointTable"] = relationship(back_populates="deliveries")
 
 
 class ProjectTable(Base):
@@ -1180,6 +1284,16 @@ class InterviewTable(Base):
     #: reconnect, long after the link was seen.
     redirects_on_completion: Mapped[bool] = mapped_column(
         default=False, server_default=sa.false()
+    )
+    #: When the respondent first opened it: set by the first `ACTIVE` write
+    #: and never again, so a reconnect or resume -- `INACTIVE` then `ACTIVE`
+    #: again -- is not a start. What `interview.started` fires on. NULL for an
+    #: interview nobody has opened.
+    started_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    #: When `interview.abandoned` was emitted for it, so the idle sweep emits
+    #: it at most once. NULL while it has not been.
+    abandoned_notified_at: Mapped[datetime.datetime | None] = mapped_column(
+        default=None
     )
 
     # Relationships

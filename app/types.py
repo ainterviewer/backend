@@ -522,6 +522,35 @@ class ReportStatus(StrEnum):
     DISMISSED = "dismissed"
 
 
+class WebhookEvent(StrEnum):
+    """An interview event a webhook endpoint can subscribe to.
+
+    The values are what partners receive and match on: add new ones, never
+    rename one.
+    """
+
+    #: The respondent opened the interview for the first time. Reconnects and
+    #: resumes are not starts (`InterviewTable.started_at`).
+    INTERVIEW_STARTED = "interview.started"
+    #: The interview ended; `end_reason` says how.
+    INTERVIEW_COMPLETED = "interview.completed"
+    #: A started interview went untouched for `abandon_after` without
+    #: completing. Not a status write: a periodic sweep finds them.
+    INTERVIEW_ABANDONED = "interview.abandoned"
+
+
+class DeliveryStatus(StrEnum):
+    """Where a webhook delivery is in being sent."""
+
+    PENDING = "pending"
+    #: Claimed by a dispatcher, which is sending it. A claim older than the
+    #: lease is returned to `PENDING`: its dispatcher died mid-send.
+    IN_FLIGHT = "in_flight"
+    SUCCEEDED = "succeeded"
+    #: Retries exhausted, or a response retrying cannot change.
+    FAILED = "failed"
+
+
 class InterviewType(StrEnum):
     MANUAL_TEST = "manual_test"
     SYNTHETIC_TEST = "synthetic_test"

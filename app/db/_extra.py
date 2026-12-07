@@ -104,7 +104,11 @@ class PydanticJSONB(types.TypeDecorator):
             origin = get_origin(self.model_class)
             if origin is list:
                 model_class = get_args(self.model_class)[0]
-                return [model_class.model_validate(v) for v in value]
+                if isinstance(model_class, type) and issubclass(model_class, BaseModel):
+                    return [model_class.model_validate(v) for v in value]
+            # A list of enums or UUIDs, or one inside a union (`list[X] | None`)
+            if not self._is_plain_model:
+                return self._type_adapter.validate_python(value)
             # Fallback case (though this shouldn't happen given our __init__ types)
             return [self.model_class.model_validate(v) for v in value]  # type: ignore
 
