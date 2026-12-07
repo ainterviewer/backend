@@ -60,5 +60,16 @@ base_path = "storage/"
 # [services.inference]
 # warm_up = true
 
+# Sending interview events to partners' webhooks. `allow_private_urls` lets
+# them reach http:// and private addresses: for a receiver on this machine in
+# development, never in a deployment.
+# [services.webhooks]
+# enabled = true
+# max_attempts = 8
+# auto_disable_after = 20
+# retention_days = 30
+# abandon_after = { hours = 24 }
+# allow_private_urls = false
+
 # [services.embedding]
 # enabled = false

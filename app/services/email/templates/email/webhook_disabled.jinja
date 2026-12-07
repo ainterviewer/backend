@@ -1,0 +1,12 @@
+{% extends "base_email.jinja" %}
+{% block content %}
+    <p class="main-text">
+        We stopped sending interview events to the webhook at <strong>{{ url }}</strong>, in one of your folders on <strong>AInterviewer</strong>, because deliveries to it kept failing.
+    </p>
+    <p class="main-text">
+        {{ reason }}
+    </p>
+    <p class="main-text">
+        Events from now on are not sent until the webhook is enabled again. Questions? Write to us at <a href="mailto:{{ contact_email }}">{{ contact_email }}</a>.
+    </p>
+{% endblock %}

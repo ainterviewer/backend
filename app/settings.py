@@ -388,6 +388,33 @@ class InferenceSettings(ConfigSection):
     warm_up: bool = True
 
 
+class WebhookSettings(ConfigSection):
+    """Sending interview events to partners' webhook endpoints
+    (`app/services/webhooks/`). Deliveries are queued in the database whatever
+    this says; `enabled` decides whether this process sends them."""
+
+    enabled: bool = True
+    #: How long the dispatcher sleeps when nothing is due.
+    poll_interval_seconds: float = 5.0
+    #: Deliveries claimed and sent (concurrently) per cycle.
+    batch_size: int = 20
+    #: Attempts before a delivery is given up on: the first and its retries,
+    #: spaced out over about a day.
+    max_attempts: int = 8
+    #: Failed deliveries in a row after which an endpoint is disabled and its
+    #: folder's admins are told. Deliveries, not attempts: a delivery only
+    #: fails once its retries run out, or on a response retrying cannot fix.
+    auto_disable_after: int = 20
+    #: Sent and failed deliveries are deleted after this many days.
+    retention_days: int = 30
+    #: A started interview untouched this long is reported abandoned, once.
+    abandon_after: TimeDelta = Field(default_factory=lambda: TimeDelta(hours=24))
+    #: Allow http:// and private addresses (a receiver on this machine).
+    #: Development only: in a deployment it lets a webhook reach our own
+    #: network.
+    allow_private_urls: bool = False
+
+
 class ServiceSettings(BaseSettings):
     """Different extra services required to run the app"""
 
@@ -397,6 +424,7 @@ class ServiceSettings(BaseSettings):
     assistance: AssistanceSettings = AssistanceSettings()
     translation: TranslationSettings = TranslationSettings()
     inference: InferenceSettings = InferenceSettings()
+    webhooks: WebhookSettings = WebhookSettings()
 
     # `forbid` refuses unknown keys under [services], but pydantic-settings
     # then hands every .env line that is not one of these fields over as an

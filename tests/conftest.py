@@ -63,3 +63,14 @@ def no_inference_warm_up(monkeypatch):
     from app.settings import app_settings
 
     monkeypatch.setattr(app_settings.services.inference, "warm_up", False)
+
+
+@pytest.fixture(autouse=True)
+def no_webhook_dispatcher(monkeypatch):
+    """A test whose `TestClient` runs the lifespan would start the webhook
+    dispatcher, a loop polling the database behind the test's back. Patched
+    for the reason `no_inference_warm_up` is. Dispatcher tests drive a
+    `WebhookDispatcher` of their own."""
+    from app.settings import app_settings
+
+    monkeypatch.setattr(app_settings.services.webhooks, "enabled", False)

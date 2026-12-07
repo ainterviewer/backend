@@ -402,6 +402,27 @@
           "default": {
             "warm_up": true
           }
+        },
+        "webhooks": {
+          "$ref": "#/$defs/WebhookSettings",
+          "default": {
+            "enabled": true,
+            "poll_interval_seconds": 5.0,
+            "batch_size": 20,
+            "max_attempts": 8,
+            "auto_disable_after": 20,
+            "retention_days": 30,
+            "abandon_after": {
+              "days": 0,
+              "hours": 24,
+              "microseconds": 0,
+              "milliseconds": 0,
+              "minutes": 0,
+              "seconds": 0,
+              "weeks": 0
+            },
+            "allow_private_urls": false
+          }
         }
       },
       "title": "ServiceSettings",
@@ -537,6 +558,52 @@
         }
       },
       "title": "TranslationSettings",
+      "type": "object"
+    },
+    "WebhookSettings": {
+      "additionalProperties": false,
+      "description": "Sending interview events to partners' webhook endpoints\n(`app/services/webhooks/`). Deliveries are queued in the database whatever\nthis says; `enabled` decides whether this process sends them.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "poll_interval_seconds": {
+          "default": 5.0,
+          "title": "Poll Interval Seconds",
+          "type": "number"
+        },
+        "batch_size": {
+          "default": 20,
+          "title": "Batch Size",
+          "type": "integer"
+        },
+        "max_attempts": {
+          "default": 8,
+          "title": "Max Attempts",
+          "type": "integer"
+        },
+        "auto_disable_after": {
+          "default": 20,
+          "title": "Auto Disable After",
+          "type": "integer"
+        },
+        "retention_days": {
+          "default": 30,
+          "title": "Retention Days",
+          "type": "integer"
+        },
+        "abandon_after": {
+          "$ref": "#/$defs/TimeDelta"
+        },
+        "allow_private_urls": {
+          "default": false,
+          "title": "Allow Private Urls",
+          "type": "boolean"
+        }
+      },
+      "title": "WebhookSettings",
       "type": "object"
     },
     "LLMSettings": {

@@ -423,5 +423,81 @@ def sweep_storage(dry_run: bool = False):
         typer.echo(f"Removed {total} director{'y' if total == 1 else 'ies'}.")
 
 
+# Webhooks are provisioned by hand until the dashboard can (docs/plans/webhooks.md).
+
+
+@cli.command()
+def create_webhook(
+    folder_id: UUID,
+    url: str,
+    event: list[str] = typer.Option(
+        None, help="An event to send (repeatable); every event if none."
+    ),
+    project: list[UUID] = typer.Option(
+        None, help="Only this project of the folder (repeatable)."
+    ),
+    include_tests: bool = typer.Option(False, help="Send manual tests too."),
+    description: str | None = None,
+):
+    """Send a folder's interview events to URL. Prints the signing secret,
+    which is shown only now."""
+    from ..services.webhooks.urls import UnsafeWebhookUrl, validate_webhook_url
+    from ..types import WebhookEvent
+
+    try:
+        validate_webhook_url(url)
+        events = [WebhookEvent(e) for e in event] if event else list(WebhookEvent)
+    except (UnsafeWebhookUrl, ValueError) as error:
+        raise typer.BadParameter(str(error)) from error
+    db = next(get_db())
+    endpoint = db.webhooks.create_endpoint(
+        folder_id,
+        url,
+        events,
+        project_ids=project or None,
+        include_tests=include_tests,
+        description=description,
+    )
+    typer.echo(f"Created webhook {endpoint.id}")
+    typer.echo(f"Events: {', '.join(events)}")
+    typer.echo(f"Signing secret (shown once): {endpoint.secret}")
+
+
+@cli.command()
+def list_webhooks(folder_id: UUID):
+    """A folder's webhooks and how their deliveries are going."""
+    db = next(get_db())
+    for endpoint in db.webhooks.list_endpoints(folder_id):
+        state = (
+            "enabled" if endpoint.enabled else f"DISABLED ({endpoint.disabled_reason})"
+        )
+        typer.echo(f"{endpoint.id}  {endpoint.url}  {state}")
+        typer.echo(f"    events: {', '.join(endpoint.events)}")
+        for delivery in db.webhooks.list_deliveries(endpoint.id, limit=5):
+            typer.echo(
+                f"    {delivery.created_at:%Y-%m-%d %H:%M}  {delivery.event}"
+                f"  {delivery.status}  attempts={delivery.attempts}"
+                f"  last={delivery.last_response_code or delivery.last_error or '-'}"
+            )
+
+
+@cli.command()
+def test_webhook(endpoint_id: UUID):
+    """Queue a made-up interview.completed for a webhook, to check a
+    receiver's signature verification."""
+    db = next(get_db())
+    delivery_id = db.webhooks.enqueue_test(endpoint_id)
+    typer.echo(f"Queued test delivery {delivery_id}")
+
+
+@cli.command()
+def enable_webhook(endpoint_id: UUID, enabled: bool = typer.Option(True)):
+    """Enable a webhook (or, with --no-enabled, disable it)."""
+    db = next(get_db())
+    reason = None if enabled else "Disabled from the command line"
+    endpoint = db.webhooks.set_enabled(endpoint_id, enabled, reason)
+    typer.echo(f"{endpoint.url}: {'enabled' if endpoint.enabled else 'disabled'}")
+
+
 if __name__ == "__main__":
     cli()

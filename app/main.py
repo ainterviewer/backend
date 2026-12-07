@@ -20,6 +20,7 @@ from .db.crud import InterviewDataBase
 from .dependencies import engine
 from .errors import add_error_handlers
 from .services.embeddings.worker import embedding_worker
+from .services.webhooks.dispatcher import webhook_dispatcher
 from .settings import app_secrets, app_settings
 
 # =========== #
@@ -63,9 +64,13 @@ async def lifespan(app: FastAPI):
 
     # No-op unless embedding is enabled and has an endpoint.
     await embedding_worker.start()
+    # No-op unless [services.webhooks] enabled; with no endpoints it only
+    # polls an empty queue.
+    await webhook_dispatcher.start()
 
     yield
 
+    await webhook_dispatcher.stop()
     await embedding_worker.stop()
 
     with Session(engine) as session:

@@ -5,23 +5,29 @@ they report (`InterviewRepository.update_interview_status`), and sent by the
 dispatcher. See docs/plans/webhooks.md.
 """
 
+import datetime
 import logging
 import secrets
 import uuid
+from dataclasses import dataclass
+from typing import Any
 from uuid import UUID
 
-from sqlalchemy import func, select
+from sqlalchemy import delete, func, select, update
 
+from ainterviewer.types import InterviewEndReason, InterviewStatus
 from ainterviewer.utils import now
 
 from ...schemas.webhooks import WebhookInterviewData, WebhookLinks, WebhookPayload
 from ...settings import app_settings
-from ...types import InterviewType, WebhookEvent
+from ...types import CollaboratorRole, DeliveryStatus, InterviewType, WebhookEvent
 from ..tables import (
+    CollaboratorTable,
     InterviewTable,
     MessageTable,
     ProjectContentVersionTable,
     ProjectTable,
+    UserTable,
     WebhookDeliveryTable,
     WebhookEndpointTable,
 )
@@ -33,6 +39,24 @@ logger = logging.getLogger(__name__)
 def generate_webhook_secret() -> str:
     """A signing key for a new endpoint, shown to its creator once."""
     return f"whsec_{secrets.token_urlsafe(32)}"
+
+
+#: The ids an endpoint's test deliveries describe: obviously not real.
+TEST_INTERVIEW_ID = UUID("00000000-0000-4000-8000-000000000001")
+TEST_PROJECT_ID = UUID("00000000-0000-4000-8000-000000000002")
+
+
+@dataclass(frozen=True)
+class ClaimedDelivery:
+    """A delivery a dispatcher has claimed, with what it needs to send it."""
+
+    id: UUID
+    endpoint_id: UUID
+    url: str
+    secret: str
+    event: WebhookEvent
+    payload: dict[str, Any]
+    attempts: int
 
 
 def interview_links(interview_id: UUID) -> WebhookLinks:
@@ -68,6 +92,23 @@ class WebhookRepository(BaseRepository):
             created_by_id=created_by_id,
         )
         self.session.add(endpoint)
+        self.session.commit()
+        return endpoint
+
+    def set_enabled(
+        self, endpoint_id: UUID, enabled: bool, reason: str | None = None
+    ) -> WebhookEndpointTable:
+        """Enable or disable an endpoint. Enabling starts its failure count
+        afresh; pending deliveries still within their retries then go out."""
+        endpoint = self.session.get_one(WebhookEndpointTable, endpoint_id)
+        endpoint.enabled = enabled
+        if enabled:
+            endpoint.consecutive_failures = 0
+            endpoint.disabled_at = None
+            endpoint.disabled_reason = None
+        else:
+            endpoint.disabled_at = now()
+            endpoint.disabled_reason = reason
         self.session.commit()
         return endpoint
 
@@ -223,3 +264,243 @@ class WebhookRepository(BaseRepository):
             participant_id=interview.participant_id,
             external_params=interview.external_params,
         )
+
+    def enqueue_test(self, endpoint_id: UUID) -> UUID:
+        """Queue an `interview.completed` about an interview that does not
+        exist, so a partner can check their signature verification before a
+        real study. Like every delivery, it goes out only while the endpoint
+        is enabled."""
+        endpoint = self.session.get_one(WebhookEndpointTable, endpoint_id)
+        created_at = now()
+        delivery_id = uuid.uuid4()
+        payload = WebhookPayload(
+            id=delivery_id,
+            event=WebhookEvent.INTERVIEW_COMPLETED,
+            created_at=created_at,
+            data=WebhookInterviewData(
+                interview_id=TEST_INTERVIEW_ID,
+                project_id=TEST_PROJECT_ID,
+                folder_id=endpoint.folder_id,
+                type=InterviewType.MANUAL_TEST,
+                status=InterviewStatus.COMPLETED,
+                end_reason=InterviewEndReason.FINISHED,
+                language="EN",
+                content_version=None,
+                created_at=created_at,
+                started_at=created_at,
+                last_updated=created_at,
+                total_time_spent=0,
+                n_messages=0,
+                participant_id=None,
+                external_params={"test": True},
+            ),
+            links=interview_links(TEST_INTERVIEW_ID),
+        )
+        self.session.add(
+            WebhookDeliveryTable(
+                id=delivery_id,
+                endpoint_id=endpoint.id,
+                event=WebhookEvent.INTERVIEW_COMPLETED,
+                payload=payload.model_dump(mode="json"),
+                created_at=created_at,
+                next_attempt_at=created_at,
+            )
+        )
+        self.session.commit()
+        return delivery_id
+
+    # ==================== Dispatching ====================
+
+    def recover_stale(self, lease: datetime.timedelta) -> int:
+        """Return deliveries claimed longer than `lease` ago to the queue:
+        their dispatcher died, or was stopped, mid-send. The attempt is not
+        counted; the partner may get the event twice, which they dedupe."""
+        result = self.session.execute(
+            update(WebhookDeliveryTable)
+            .where(
+                WebhookDeliveryTable.status == DeliveryStatus.IN_FLIGHT,
+                WebhookDeliveryTable.claimed_at < now() - lease,
+            )
+            .values(status=DeliveryStatus.PENDING, claimed_at=None)
+        )
+        self.session.commit()
+        return result.rowcount  # ty:ignore[missing-attribute]
+
+    def claim_due(self, limit: int) -> list[ClaimedDelivery]:
+        """Claim up to `limit` deliveries that are due, for enabled endpoints.
+
+        One conditional UPDATE: a row another process claimed in between no
+        longer matches `status = pending`, so two dispatchers never send the
+        same delivery, on SQLite as on Postgres.
+        """
+        at = now()
+        due = (
+            select(WebhookDeliveryTable.id)
+            .join(WebhookEndpointTable)
+            .where(
+                WebhookDeliveryTable.status == DeliveryStatus.PENDING,
+                WebhookDeliveryTable.next_attempt_at <= at,
+                WebhookEndpointTable.enabled.is_(True),
+            )
+            .order_by(WebhookDeliveryTable.next_attempt_at)
+            .limit(limit)
+        )
+        claimed = list(
+            self.session.scalars(
+                update(WebhookDeliveryTable)
+                .where(
+                    WebhookDeliveryTable.id.in_(due.scalar_subquery()),
+                    WebhookDeliveryTable.status == DeliveryStatus.PENDING,
+                )
+                .values(status=DeliveryStatus.IN_FLIGHT, claimed_at=at)
+                .returning(WebhookDeliveryTable.id)
+            )
+        )
+        self.session.commit()
+        if not claimed:
+            return []
+        rows = self.session.execute(
+            select(WebhookDeliveryTable, WebhookEndpointTable)
+            .join(WebhookEndpointTable)
+            .where(WebhookDeliveryTable.id.in_(claimed))
+            .order_by(WebhookDeliveryTable.next_attempt_at)
+        ).all()
+        return [
+            ClaimedDelivery(
+                id=delivery.id,
+                endpoint_id=endpoint.id,
+                url=endpoint.url,
+                secret=endpoint.secret,
+                event=delivery.event,
+                payload=delivery.payload,
+                attempts=delivery.attempts,
+            )
+            for delivery, endpoint in rows
+        ]
+
+    def record_success(self, delivery_id: UUID, response_code: int) -> None:
+        delivery = self.session.get_one(WebhookDeliveryTable, delivery_id)
+        delivery.status = DeliveryStatus.SUCCEEDED
+        delivery.attempts += 1
+        delivery.last_response_code = response_code
+        delivery.last_error = None
+        delivery.claimed_at = None
+        delivery.delivered_at = now()
+        delivery.endpoint.consecutive_failures = 0
+        self.session.commit()
+
+    def record_retry(
+        self,
+        delivery_id: UUID,
+        next_attempt_at: datetime.datetime,
+        *,
+        response_code: int | None,
+        error: str,
+    ) -> None:
+        delivery = self.session.get_one(WebhookDeliveryTable, delivery_id)
+        delivery.status = DeliveryStatus.PENDING
+        delivery.attempts += 1
+        delivery.next_attempt_at = next_attempt_at
+        delivery.last_response_code = response_code
+        delivery.last_error = _truncate(error)
+        delivery.claimed_at = None
+        self.session.commit()
+
+    def record_failure(
+        self,
+        delivery_id: UUID,
+        *,
+        response_code: int | None,
+        error: str,
+        disable_after: int,
+    ) -> WebhookEndpointTable | None:
+        """Give up on a delivery. Returns its endpoint if this failure is the
+        one that disabled it, so its folder's admins can be told."""
+        delivery = self.session.get_one(WebhookDeliveryTable, delivery_id)
+        delivery.status = DeliveryStatus.FAILED
+        delivery.attempts += 1
+        delivery.last_response_code = response_code
+        delivery.last_error = _truncate(error)
+        delivery.claimed_at = None
+        endpoint = delivery.endpoint
+        endpoint.consecutive_failures += 1
+        disabled = endpoint.enabled and endpoint.consecutive_failures >= disable_after
+        if disabled:
+            endpoint.enabled = False
+            endpoint.disabled_at = now()
+            endpoint.disabled_reason = (
+                f"{endpoint.consecutive_failures} deliveries in a row failed; "
+                f"the last: {_truncate(error, 200)}"
+            )
+        self.session.commit()
+        return endpoint if disabled else None
+
+    def folder_admins(self, folder_id: UUID) -> list[tuple[str, str]]:
+        """The folder's admins, as (email, first name)."""
+        return [
+            (email, first_name)
+            for email, first_name in self.session.execute(
+                select(UserTable.email, UserTable.first_name)
+                .join(CollaboratorTable, CollaboratorTable.user_id == UserTable.id)
+                .where(
+                    CollaboratorTable.folder_id == folder_id,
+                    CollaboratorTable.role == CollaboratorRole.ADMIN,
+                )
+            )
+        ]
+
+    def sweep_abandoned(self, idle_for: datetime.timedelta, limit: int = 500) -> int:
+        """Report started interviews nobody has touched for `idle_for` as
+        abandoned, each at most once (`abandoned_notified_at`), whether or not
+        any endpoint wants it, so an endpoint added later is not sent a
+        backlog. Returns how many were stamped."""
+        at = now()
+        ids = list(
+            self.session.scalars(
+                select(InterviewTable.id)
+                .where(
+                    InterviewTable.started_at.is_not(None),
+                    InterviewTable.abandoned_notified_at.is_(None),
+                    # Not ACTIVE: someone is connected. The boot sweep turns
+                    # an ACTIVE left by a crash INACTIVE.
+                    InterviewTable.status == InterviewStatus.INACTIVE,
+                    InterviewTable.type != InterviewType.SYNTHETIC_TEST,
+                    func.coalesce(
+                        InterviewTable.last_updated, InterviewTable.started_at
+                    )
+                    < at - idle_for,
+                )
+                .limit(limit)
+            )
+        )
+        for interview_id in ids:
+            self.enqueue(WebhookEvent.INTERVIEW_ABANDONED, interview_id)
+        if ids:
+            self.session.execute(
+                update(InterviewTable)
+                .where(InterviewTable.id.in_(ids))
+                # Stamping it is not a change to the interview: keep
+                # `last_updated`, which `onupdate` would otherwise bump.
+                .values(
+                    abandoned_notified_at=at,
+                    last_updated=InterviewTable.last_updated,
+                )
+            )
+        self.session.commit()
+        return len(ids)
+
+    def prune(self, older_than: datetime.timedelta) -> int:
+        """Delete deliveries older than `older_than` that are not being
+        sent: their payloads hold respondents' link parameters."""
+        result = self.session.execute(
+            delete(WebhookDeliveryTable).where(
+                WebhookDeliveryTable.created_at < now() - older_than,
+                WebhookDeliveryTable.status != DeliveryStatus.IN_FLIGHT,
+            )
+        )
+        self.session.commit()
+        return result.rowcount  # ty:ignore[missing-attribute]
+
+
+def _truncate(text: str, limit: int = 1000) -> str:
+    return text if len(text) <= limit else text[: limit - 1] + "…"
