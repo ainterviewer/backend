@@ -24,6 +24,7 @@ from .repositories import (
     UserRepository,
     VerificationRepository,
     VersionRepository,
+    WebhookRepository,
 )
 from .tables import Base, PlatformReleaseTable
 from .triggers import install_triggers, missing_triggers
@@ -66,6 +67,7 @@ class InterviewDataBase(PersistenceProtocol):
         self.content_docs: ContentDocRepository = ContentDocRepository(session)
         self.reports: ReportRepository = ReportRepository(session)
         self.stats: StatsRepository = StatsRepository(session)
+        self.webhooks: WebhookRepository = WebhookRepository(session)
 
     # ==================== Database Management ====================
 

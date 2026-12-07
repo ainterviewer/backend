@@ -14,6 +14,7 @@ from .test import TestRepository
 from .user import UserRepository
 from .verification import VerificationRepository
 from .version import VersionRepository
+from .webhook import WebhookRepository
 
 __all__ = [
     "AnalysisRepository",
@@ -32,4 +33,5 @@ __all__ = [
     "UserRepository",
     "VerificationRepository",
     "VersionRepository",
+    "WebhookRepository",
 ]

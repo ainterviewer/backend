@@ -51,7 +51,13 @@ from ...schemas.interviews import (
     RedirectFrame,
 )
 from ...schemas.reports import MessageReportCreate, MessageReportPublic
-from ...types import InterviewType, ReportSource, SafetyFlag, render_redirect_url
+from ...types import (
+    InterviewType,
+    ReportSource,
+    SafetyFlag,
+    WebhookEvent,
+    render_redirect_url,
+)
 from ...utils import as_aware
 from ..tables import (
     CodingTable,
@@ -73,8 +79,23 @@ from ..tables import (
 from ..utils import is_foreign_key_violation
 from .base import BaseRepository
 from .errors import InterviewGoneError, ResumeTokenError
+from .webhook import WebhookRepository
 
 logger = logging.getLogger(__name__)
+
+
+def _status_event(
+    previous: InterviewStatus,
+    started_at: datetime.datetime | None,
+    status: InterviewStatus | None,
+) -> WebhookEvent | None:
+    """The webhook event a status write reports, if any."""
+    if status == InterviewStatus.ACTIVE and started_at is None:
+        return WebhookEvent.INTERVIEW_STARTED
+    if status == InterviewStatus.COMPLETED and previous != InterviewStatus.COMPLETED:
+        return WebhookEvent.INTERVIEW_COMPLETED
+    return None
+
 
 #: The task the library writes for every safety assessment, its `reason` the
 #: decision that triggered (NULL when none did) and its `response` the whole
@@ -120,6 +141,10 @@ class InterviewRepository(BaseRepository):
 
     # ==================== Interview Methods ====================
     def change_active_to_inactive(self):
+        # A raw UPDATE, deliberately not `update_interview_status`: going
+        # through it would report every interview live at the last shutdown
+        # to its webhooks on every boot. Whatever replaces this sweep must
+        # bypass the webhooks the same way.
         self.session.execute(
             update(InterviewTable)
             .where(InterviewTable.status == InterviewStatus.ACTIVE)
@@ -894,6 +919,25 @@ class InterviewRepository(BaseRepository):
         time_spent: int = 0,
         end_reason: InterviewEndReason | None = None,
     ):
+        """Record a session's status and time, and enqueue the webhook
+        deliveries a change reports, in one transaction: no event for a write
+        that rolled back, none lost for one that committed.
+
+        The library writes `ACTIVE` on every connect and `INACTIVE` on every
+        exit of an unfinished interview, so a reload or resume is `INACTIVE`
+        then `ACTIVE` again. Only the first `ACTIVE` is a start
+        (`started_at`), and `INACTIVE` reports nothing: `interview.abandoned`
+        comes from an idle sweep instead.
+        """
+        previous = None
+        if status is not None:
+            previous = self.session.execute(
+                select(InterviewTable.status, InterviewTable.started_at).where(
+                    InterviewTable.project_id == project_id,
+                    InterviewTable.id == interview_id,
+                )
+            ).one_or_none()
+
         values: dict = {
             "last_updated": now(),
             "total_time_spent": InterviewTable.total_time_spent + time_spent,
@@ -904,6 +948,12 @@ class InterviewRepository(BaseRepository):
             values["end_reason"] = (
                 end_reason if status == InterviewStatus.COMPLETED else None
             )
+            if (
+                status == InterviewStatus.ACTIVE
+                and previous is not None
+                and previous.started_at is None
+            ):
+                values["started_at"] = values["last_updated"]
 
         statement = (
             update(InterviewTable)
@@ -912,6 +962,15 @@ class InterviewRepository(BaseRepository):
             .values(**values)
         )
         self.session.execute(statement)
+
+        event = (
+            None
+            if previous is None
+            else _status_event(previous.status, previous.started_at, status)
+        )
+        if event is not None:
+            WebhookRepository(self.session).enqueue(event, interview_id)
+
         self.session.commit()
 
     def completion_redirect(
