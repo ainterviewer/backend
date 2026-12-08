@@ -703,3 +703,6 @@ class ErrorCode(StrEnum):
     # code for all of them -- and a valid key without the scope a route needs.
     API_KEY_INVALID = "api_key_invalid"
     API_KEY_SCOPE = "api_key_scope"
+    # A webhook URL that is not https, carries credentials, or resolves to an
+    # address that is not public.
+    WEBHOOK_URL_INVALID = "webhook_url_invalid"

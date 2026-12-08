@@ -7,6 +7,7 @@ from . import (
     experiments,
     folders,
     guide_images,
+    integrations,
     participants,
     projects,
     reports,
@@ -22,6 +23,7 @@ router.include_router(consent_attachments.router)
 router.include_router(guide_images.router)
 router.include_router(experiments.router)
 router.include_router(folders.router)
+router.include_router(integrations.router)
 router.include_router(participants.router)
 router.include_router(participants.public_router)
 router.include_router(projects.router)

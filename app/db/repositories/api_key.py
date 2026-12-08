@@ -60,6 +60,14 @@ class ApiKeyRepository(BaseRepository):
             return None
         return key
 
+    def get_key(self, folder_id: UUID, key_id: UUID) -> ApiKeyTable | None:
+        """The key, if it is one of the folder's."""
+        return self.session.scalar(
+            select(ApiKeyTable).where(
+                ApiKeyTable.id == key_id, ApiKeyTable.folder_id == folder_id
+            )
+        )
+
     def touch(self, key_id: UUID, at: datetime.datetime) -> None:
         self.session.execute(
             update(ApiKeyTable).where(ApiKeyTable.id == key_id).values(last_used_at=at)

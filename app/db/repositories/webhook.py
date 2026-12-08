@@ -95,12 +95,32 @@ class WebhookRepository(BaseRepository):
         self.session.commit()
         return endpoint
 
+    def get_endpoint(
+        self, folder_id: UUID, endpoint_id: UUID
+    ) -> WebhookEndpointTable | None:
+        """The endpoint, if it is one of the folder's."""
+        return self.session.scalar(
+            select(WebhookEndpointTable).where(
+                WebhookEndpointTable.id == endpoint_id,
+                WebhookEndpointTable.folder_id == folder_id,
+            )
+        )
+
     def set_enabled(
         self, endpoint_id: UUID, enabled: bool, reason: str | None = None
     ) -> WebhookEndpointTable:
         """Enable or disable an endpoint. Enabling starts its failure count
         afresh; pending deliveries still within their retries then go out."""
         endpoint = self.session.get_one(WebhookEndpointTable, endpoint_id)
+        self._set_enabled(endpoint, enabled, reason)
+        self.session.commit()
+        return endpoint
+
+    def _set_enabled(
+        self, endpoint: WebhookEndpointTable, enabled: bool, reason: str | None
+    ) -> None:
+        if enabled == endpoint.enabled:
+            return
         endpoint.enabled = enabled
         if enabled:
             endpoint.consecutive_failures = 0
@@ -109,8 +129,38 @@ class WebhookRepository(BaseRepository):
         else:
             endpoint.disabled_at = now()
             endpoint.disabled_reason = reason
+
+    def update_endpoint(
+        self, endpoint: WebhookEndpointTable, values: dict[str, Any]
+    ) -> WebhookEndpointTable:
+        """Write a PATCH's fields. `enabled` goes through the same path as
+        `set_enabled`, so turning an endpoint back on resets its failures."""
+        values = dict(values)
+        if "enabled" in values:
+            self._set_enabled(
+                endpoint, values.pop("enabled"), "Disabled by a folder admin"
+            )
+        for name, value in values.items():
+            setattr(endpoint, name, value)
         self.session.commit()
         return endpoint
+
+    def delete_endpoint(self, endpoint: WebhookEndpointTable) -> None:
+        """Delete an endpoint and, by cascade, its deliveries."""
+        self.session.delete(endpoint)
+        self.session.commit()
+
+    def projects_outside(self, folder_id: UUID, project_ids: list[UUID]) -> list[UUID]:
+        """Those of `project_ids` that are not projects of the folder."""
+        inside = set(
+            self.session.scalars(
+                select(ProjectTable.id).where(
+                    ProjectTable.folder_id == folder_id,
+                    ProjectTable.id.in_(project_ids),
+                )
+            )
+        )
+        return [project_id for project_id in project_ids if project_id not in inside]
 
     def list_endpoints(self, folder_id: UUID) -> list[WebhookEndpointTable]:
         return list(
@@ -133,6 +183,38 @@ class WebhookRepository(BaseRepository):
                 .offset(offset)
             )
         )
+
+    def count_deliveries(self, endpoint_id: UUID) -> int:
+        return (
+            self.session.scalar(
+                select(func.count(WebhookDeliveryTable.id)).where(
+                    WebhookDeliveryTable.endpoint_id == endpoint_id
+                )
+            )
+            or 0
+        )
+
+    def get_delivery(
+        self, endpoint_id: UUID, delivery_id: UUID
+    ) -> WebhookDeliveryTable | None:
+        return self.session.scalar(
+            select(WebhookDeliveryTable).where(
+                WebhookDeliveryTable.id == delivery_id,
+                WebhookDeliveryTable.endpoint_id == endpoint_id,
+            )
+        )
+
+    def retry_delivery(self, delivery: WebhookDeliveryTable) -> WebhookDeliveryTable:
+        """Send a failed delivery again, from its first attempt: its payload
+        is what was true when it was queued, as on every retry."""
+        if delivery.status != DeliveryStatus.FAILED:
+            raise ValueError("Only a failed delivery can be retried")
+        delivery.status = DeliveryStatus.PENDING
+        delivery.attempts = 0
+        delivery.next_attempt_at = now()
+        delivery.claimed_at = None
+        self.session.commit()
+        return delivery
 
     # ==================== Enqueueing ====================
 
