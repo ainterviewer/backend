@@ -65,6 +65,20 @@ def pytest_collection_finish(session):
 
 
 @pytest.fixture(autouse=True)
+def cheap_password_hashes(monkeypatch):
+    """bcrypt's default cost (12 rounds) takes about 0.2s per hash, which every
+    test that creates a user with a password pays, several times over. The
+    minimum cost of 4 makes the same kind of hash, which `checkpw` verifies
+    just the same, in about a millisecond."""
+    import bcrypt
+
+    gensalt = bcrypt.gensalt
+    monkeypatch.setattr(
+        bcrypt, "gensalt", lambda rounds=4, prefix=b"2b": gensalt(rounds, prefix)
+    )
+
+
+@pytest.fixture(autouse=True)
 def no_inference_warm_up(monkeypatch):
     """Starting an interview on the self-hosted model asks the EC2 proxy to
     boot an instance (`app/services/inference_warmup.py`). In a test that is
