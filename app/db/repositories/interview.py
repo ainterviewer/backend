@@ -20,7 +20,7 @@ from sqlalchemy import (
     update,
 )
 from sqlalchemy.exc import IntegrityError
-from sqlalchemy.orm import joinedload, noload, selectinload
+from sqlalchemy.orm import joinedload, selectinload
 from sqlalchemy.orm.attributes import set_committed_value
 from sqlalchemy.sql.elements import ColumnElement
 
@@ -43,6 +43,7 @@ from ainterviewer.types import (
 from ainterviewer.utils import now
 
 from ...schemas.interviews import (
+    InterviewBase,
     IntervieweeCreate,
     IntervieweePublic,
     InterviewPublic,
@@ -639,10 +640,9 @@ class InterviewRepository(BaseRepository):
         return self.session.execute(
             select(InterviewTable)
             .options(
-                noload(InterviewTable.messages),
                 joinedload(InterviewTable.project_participant).joinedload(
                     ProjectParticipantTable.participant
-                ),
+                )
             )
             .where(
                 InterviewTable.id == interview_id,
@@ -864,40 +864,38 @@ class InterviewRepository(BaseRepository):
     ) -> InterviewPublic:
         """Fetch an interview scoped to its project. Raises NoResultFound.
 
-        `full=True` includes the transcript. Without it the messages are not
-        merely skipped but explicitly `noload`ed: `InterviewPublic` declares
-        the field, and Pydantic reads every declared attribute, so a lazy
-        relationship would load the whole transcript no matter what the caller
-        asked for. `n_messages` therefore comes from SQL rather than
-        `len(messages)`, which would be 0 under noload.
+        `full=True` includes the transcript. Without it the row is read
+        through `InterviewBase`, which declares no messages: Pydantic reads
+        every declared attribute, so validating `InterviewPublic` straight from
+        the row would load the whole transcript through the lazy relationship
+        no matter what the caller asked for. `n_messages` therefore comes from
+        SQL rather than `len(messages)`.
         """
         options = [
             # test_name walks test_run -> test_setup; join it rather than
             # emitting two lazy loads per interview.
             joinedload(InterviewTable.test_run).joinedload(TestRunTable.test_setup),
-            selectinload(InterviewTable.messages)
-            .selectinload(MessageTable.codings)
-            .joinedload(CodingTable.user)
-            if full
-            else noload(InterviewTable.messages),
-            selectinload(InterviewTable.messages)
-            .selectinload(MessageTable.comments)
-            .selectinload(MessageCommentTable.replies)
-            .joinedload(MessageCommentTable.user)
-            if full
-            else noload(InterviewTable.messages),
-            selectinload(InterviewTable.messages)
-            .selectinload(MessageTable.comments)
-            .joinedload(MessageCommentTable.user)
-            if full
-            else noload(InterviewTable.messages),
-            # `MessagePublic` declares `reports`, so the transcript reads the
-            # relationship whether or not this is here; without it that is a
-            # query per message. Same reasoning as `_message_options`.
-            selectinload(InterviewTable.messages).selectinload(MessageTable.reports)
-            if full
-            else noload(InterviewTable.messages),
         ]
+        if full:
+            options += [
+                selectinload(InterviewTable.messages)
+                .selectinload(MessageTable.codings)
+                .joinedload(CodingTable.user),
+                selectinload(InterviewTable.messages)
+                .selectinload(MessageTable.comments)
+                .selectinload(MessageCommentTable.replies)
+                .joinedload(MessageCommentTable.user),
+                selectinload(InterviewTable.messages)
+                .selectinload(MessageTable.comments)
+                .joinedload(MessageCommentTable.user),
+                # `MessagePublic` declares `reports`, so the transcript reads
+                # the relationship whether or not this is here; without it
+                # that is a query per message. Same reasoning as
+                # `_message_options`.
+                selectinload(InterviewTable.messages).selectinload(
+                    MessageTable.reports
+                ),
+            ]
 
         statement = (
             select(InterviewTable, InterviewTable.n_messages.label("n_messages"))
@@ -907,9 +905,14 @@ class InterviewRepository(BaseRepository):
         )
         interview, n_messages = self.session.execute(statement).one()
 
-        return InterviewPublic.model_validate(interview).model_copy(
-            update={"n_messages": n_messages}
-        )
+        if full:
+            return InterviewPublic.model_validate(interview).model_copy(
+                update={"n_messages": n_messages}
+            )
+        # Validated models are taken as they are, so the guide is not checked
+        # twice.
+        base = InterviewBase.model_validate(interview)
+        return InterviewPublic.model_validate({**dict(base), "n_messages": n_messages})
 
     def update_interview_status(
         self,
