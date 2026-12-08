@@ -3,7 +3,7 @@
 These models are a contract with partners, not with the dashboard: change
 them by adding fields, never by renaming or reshaping one. Nothing here may
 carry what a respondent said -- the payload says *when*, and the partner API,
-behind a key, says *what* (docs/plans/webhooks.md).
+behind a key, says *what* (AGENTS.md, "Webhooks and the partner API").
 """
 
 from __future__ import annotations

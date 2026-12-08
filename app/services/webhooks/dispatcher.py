@@ -4,7 +4,7 @@
 change they report; this drains them. Each cycle returns deliveries stranded
 mid-send, claims what is due, posts it, and records the outcome. Every few
 minutes it also reports abandoned interviews, and every hour it prunes old
-deliveries. See docs/plans/webhooks.md.
+deliveries. See AGENTS.md, "Webhooks and the partner API".
 
 Delivery is at least once: a dispatcher stopped between the partner's
 response and the database write sends that delivery again, and the partner

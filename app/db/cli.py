@@ -423,7 +423,8 @@ def sweep_storage(dry_run: bool = False):
         typer.echo(f"Removed {total} director{'y' if total == 1 else 'ies'}.")
 
 
-# Webhooks are provisioned by hand until the dashboard can (docs/plans/webhooks.md).
+# Webhooks and partner API keys, for support and scripting: folder admins
+# manage both in the dashboard (the folder's Integrations, a project's Setup).
 
 
 @cli.command()
@@ -499,7 +500,7 @@ def enable_webhook(endpoint_id: UUID, enabled: bool = typer.Option(True)):
     typer.echo(f"{endpoint.url}: {'enabled' if endpoint.enabled else 'disabled'}")
 
 
-# Partner API keys, likewise by hand until the dashboard can.
+# Partner API keys.
 
 
 @cli.command()

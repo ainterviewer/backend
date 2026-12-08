@@ -2,7 +2,7 @@
 
 Deliveries are written by `enqueue`, in the transaction of the status change
 they report (`InterviewRepository.update_interview_status`), and sent by the
-dispatcher. See docs/plans/webhooks.md.
+dispatcher. See AGENTS.md, "Webhooks and the partner API".
 """
 
 import datetime

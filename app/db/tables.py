@@ -436,7 +436,7 @@ class WebhookEndpointTable(Base):
 
     Scoped to a folder, like collaborators and participants: a partner is
     configured once per study programme, and `project_ids` narrows it to some
-    of the folder's projects. See docs/plans/webhooks.md.
+    of the folder's projects. See AGENTS.md, "Webhooks and the partner API".
     """
 
     __tablename__ = "webhook_endpoint"
