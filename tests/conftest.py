@@ -54,10 +54,8 @@ os.environ["LLM__DEFAULT_DEMO_MODEL"] = "openrouter:openai/gpt-oss-120b"
 
 def pytest_collection_finish(session):
     """Freeze what collection imported, as the app's lifespan freezes what
-    startup made: most tests build their app without running the lifespan, and
-    a content room closing collects garbage (`app/collab/rooms.py`), which
-    otherwise walks every object the run has made so far, about a second
-    apiece."""
+    startup made: most tests build their app without running the lifespan,
+    and every full collection Python runs would otherwise walk all of it."""
     import gc
 
     gc.collect()

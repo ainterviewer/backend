@@ -72,9 +72,9 @@ async def lifespan(app: FastAPI):
 
     # Leave what startup made -- modules, settings, the app -- out of every
     # later collection. A full collection walks every object the collector
-    # tracks, ~800k of them here, which took half a second on the event loop
-    # each time a content room closed and collected its cycles (`rooms.py`).
-    # Collect once first, so startup's garbage is not kept for good.
+    # tracks, ~800k of them here, which takes half a second on the event loop
+    # whenever Python decides to run one. Collect once first, so startup's
+    # garbage is not kept for good.
     gc.collect()
     gc.freeze()
 

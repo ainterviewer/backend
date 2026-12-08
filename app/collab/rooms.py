@@ -27,7 +27,6 @@ entry: `{"server": true, "doc_id": ..., "revision": n, "errors": [...],
 from __future__ import annotations
 
 import asyncio
-import gc
 import json
 import logging
 import time
@@ -482,15 +481,6 @@ class ContentRooms:
                         logger.exception(
                             "Closing the %s room of %s failed", part, project_id
                         )
-                    del room
-                    # pycrdt's objects must be freed on the thread that made
-                    # them, and a closed room leaves cycles (the YRoom and its
-                    # awareness callbacks). Left to the collector, they can
-                    # be freed on a worker thread, where pycrdt refuses and
-                    # leaks them. Rooms close rarely; collect here. It walks
-                    # only what was made since startup, which the lifespan
-                    # freezes (`app/main.py`); otherwise ~0.5s on the loop.
-                    gc.collect()
 
     async def flush(self, project_id: UUID) -> None:
         """Save a project's open rooms now: before publishing, so what is

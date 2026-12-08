@@ -1012,9 +1012,9 @@ HTTP with `If-Match`.
   part not edited live) and 4409 (another lineage: reload).
 - The welcome video is uploaded over HTTP first; only its file name goes in
   the doc.
-- pycrdt objects must be freed on the thread that made them: never touch a
-  doc from `asyncio.to_thread`, and a closing room collects its cycles on the
-  loop (`gc.collect()` in `ContentRooms.serve`).
+- pycrdt objects may only be used on the thread that made them: never touch
+  a doc from `asyncio.to_thread`. Freeing them on another thread is fine
+  since pycrdt 0.14.10, so a closed room is left to the collector.
 
 ### Error responses
 
