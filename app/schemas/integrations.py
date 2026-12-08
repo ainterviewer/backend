@@ -21,7 +21,7 @@ class ApiKeyCreate(Schema):
     name: str = Field(min_length=1, max_length=200)
     scopes: list[ApiScope] = Field(min_length=1)
     #: Days until the key stops working; null for never.
-    expires_in_days: int | None = Field(default=365, ge=1, le=3650)
+    expires_in_days: int | None = Field(default=90, ge=1, le=3650)
 
 
 class ApiKeyPublic(Schema):

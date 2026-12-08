@@ -509,7 +509,7 @@ def create_api_key(
     scope: list[str] = typer.Option(
         None, help="A scope to grant (repeatable); interviews:read if none."
     ),
-    days: int = typer.Option(365, help="Days until it expires; 0 for never."),
+    days: int = typer.Option(90, help="Days until it expires; 0 for never."),
 ):
     """Issue a partner API key for a folder. Prints the key, which is shown
     only now."""
