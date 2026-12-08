@@ -28,15 +28,15 @@ from markupsafe import Markup
 from pydantic import UUID4
 
 from ainterviewer.interview_guides import LikertGridItem, ListItem, RankingItem
-from ainterviewer.types import InterviewStatus, MessageRole
+from ainterviewer.types import InterviewStatus
 
-from ...db.search.survey_answers import survey_items_by_answer
 from ...db.utils import fix_nested_columns, messages_to_dataframe, write_messages_xlsx
 from ...schemas.interviews import InterviewSummaryPublic, MessagePublic
 from ...types import ExternalParam, InterviewType
 from ...utils import as_aware
 from . import markup
 from .markup import Span
+from .reading import chosen_options, clean, item_options, read_messages
 from .rendering import render_pdf
 
 ExportFormat = Literal["csv", "xlsx", "docx", "pdf"]
@@ -76,9 +76,6 @@ SURVEY_LABELS = {
     "time": "Time",
 }
 
-# Characters XML 1.0 forbids. python-docx raises on them, and they mean
-# nothing in a transcript anyway.
-_XML_INVALID = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f]")
 _UNSAFE_FILENAME = re.compile(r"[^A-Za-z0-9._-]+")
 
 
@@ -139,10 +136,6 @@ class ExportFile:
     media_type: str
 
 
-def _clean(text: str) -> str:
-    return _XML_INVALID.sub("", text)
-
-
 def _format_time(value: datetime.datetime | None, tz: ZoneInfo, fmt: str) -> str:
     if value is None:
         return ""
@@ -172,39 +165,21 @@ def _question_label(message: MessagePublic) -> str | None:
     return label
 
 
-def _checkbox_choices(answer: str, options: list[str]) -> tuple[set[str], list[str]]:
-    """Split a checkbox answer back into its choices.
-
-    The answer is the choices joined by ", ", and an option may contain a
-    comma itself, so the options are matched first, longest first, and only
-    the rest is split: that is what the participant wrote under "Other".
-    """
-    rest = answer
-    chosen: set[str] = set()
-    for option in sorted(options, key=len, reverse=True):
-        pattern = rf"(?:^|,)\s*{re.escape(option)}\s*(?=,|$)"
-        if re.search(pattern, rest):
-            chosen.add(option)
-            rest = re.sub(pattern, "", rest, count=1)
-    return chosen, [part.strip() for part in rest.split(",") if part.strip()]
-
-
 def _survey_answer(item: Any, answer: str) -> SurveyAnswer:
     """Mark the chosen options, the way the platform's read-only item does.
-
-    A checkbox answer is its choices joined by commas; an answer that is not
-    one of the options is what the participant wrote under "Other".
-    """
+    `answer` is the answer as stored; a choice that is none of the options
+    is what the participant wrote under "Other"."""
     kind = SURVEY_LABELS.get(item.type, str(item.type))
+    described = clean(item.describe_answer(answer))
     if isinstance(item, LikertGridItem):
-        # `answer` is already one "row: option" line per rated row.
+        # `described` is one "row: option" line per rated row.
         return SurveyAnswer(
-            kind=kind, options=[], answer=answer, scale=" · ".join(item.options)
+            kind=kind, options=[], answer=described, scale=" · ".join(item.options)
         )
     if isinstance(item, (ListItem, RankingItem)):
-        # `answer` is already described: one line per entry, or per rank.
-        return SurveyAnswer(kind=kind, options=[], answer=answer)
-    options: list[str] = list(getattr(item, "options", None) or [])
+        # `described` is one line per entry, or per rank.
+        return SurveyAnswer(kind=kind, options=[], answer=described)
+    options = item_options(item)
     if not options:
         scale = None
         if item.type == "slider":
@@ -216,16 +191,12 @@ def _survey_answer(item: Any, answer: str) -> SurveyAnswer:
                 )
             ]
             scale = " – ".join(ends)
-        return SurveyAnswer(kind=kind, options=[], answer=answer, scale=scale)
+        return SurveyAnswer(kind=kind, options=[], answer=described, scale=scale)
 
-    if item.type == "checkbox":
-        chosen, others = _checkbox_choices(answer, options)
-    else:
-        chosen = {answer.strip()} & set(options)
-        others = [] if chosen or not answer.strip() else [answer.strip()]
+    chosen = chosen_options(item, answer)
     marked = [(option, option in chosen) for option in options]
-    marked += [(f"Other: {other}", True) for other in others]
-    return SurveyAnswer(kind=kind, options=marked, answer=answer)
+    marked += [(f"Other: {value}", True) for value in chosen if value not in options]
+    return SurveyAnswer(kind=kind, options=marked, answer=described)
 
 
 def build_view(interview: InterviewExport, tz: ZoneInfo) -> TranscriptView:
@@ -263,33 +234,27 @@ def build_view(interview: InterviewExport, tz: ZoneInfo) -> TranscriptView:
 
     turns: list[Turn] = []
     section: int | None = None
-    answered_items = survey_items_by_answer(interview.messages)
-    for message in sorted(interview.messages, key=lambda m: m.message_id):
-        if message.role == MessageRole.SYSTEM or message.skipped_by_condition:
-            continue
-
+    for read in read_messages(interview.messages):
+        message = read.message
         if message.section is not None and message.section != section:
             section = message.section
             turns.append(Turn(kind="section", text=f"Section {section + 1}"))
 
-        is_participant = message.role == MessageRole.USER
-        content = _clean(message.content.strip())
-        item = answered_items.get(message.message_id) if is_participant else None
-        if item is not None:
-            # A structured answer is stored encoded (a grid's as JSON keyed by
-            # row id); a reader wants it described.
-            content = _clean(item.describe_answer(content))
-        # Guide markup is the interviewer's; a participant's `<b>` is text.
-        spans = markup.parse(content, markup=not is_participant)
-
-        if token := markup.only_token(spans):
-            turns.append(Turn(kind="token", text=token, is_participant=is_participant))
+        if token := read.token:
+            turns.append(
+                Turn(kind="token", text=token, is_participant=read.is_participant)
+            )
             continue
 
+        spans = read.spans
         if note := _image_note(message):
-            spans = [*spans, Span(("\n" if spans else "") + _clean(note))]
+            spans = [*spans, Span(("\n" if spans else "") + clean(note))]
 
-        survey = None if item is None else _survey_answer(item, content)
+        survey = (
+            None
+            if read.item is None or read.answer is None
+            else _survey_answer(read.item, read.answer)
+        )
 
         if not spans and survey is None:
             continue
@@ -298,15 +263,15 @@ def build_view(interview: InterviewExport, tz: ZoneInfo) -> TranscriptView:
                 kind="message",
                 text=markup.plain(spans),
                 spans=spans,
-                speaker="Participant" if is_participant else "Interviewer",
+                speaker="Participant" if read.is_participant else "Interviewer",
                 time=_format_time(message.created_at, tz, "%H:%M"),
-                is_participant=is_participant,
-                label=None if is_participant else _question_label(message),
+                is_participant=read.is_participant,
+                label=None if read.is_participant else _question_label(message),
                 survey=survey,
             )
         )
 
-    return TranscriptView(title=_clean(title), meta=meta, turns=turns)
+    return TranscriptView(title=clean(title), meta=meta, turns=turns)
 
 
 # ------------------------------------------------------------------ formats
@@ -478,10 +443,10 @@ def render_transcripts_docx(
             cells = table.add_row().cells
             for cell in cells:
                 cell.paragraphs[0].paragraph_format.space_after = Pt(0)
-            label_run = cells[0].paragraphs[0].add_run(_clean(label))
+            label_run = cells[0].paragraphs[0].add_run(clean(label))
             label_run.font.color.rgb = _MUTED
             label_run.font.size = Pt(8.5)
-            cells[1].paragraphs[0].add_run(_clean(value)).font.size = Pt(8.5)
+            cells[1].paragraphs[0].add_run(clean(value)).font.size = Pt(8.5)
         document.add_paragraph()
 
         if not view.turns:

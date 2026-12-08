@@ -275,3 +275,14 @@ def test_view_divides_sections_and_numbers_questions():
         CheckboxItem(options=["Email", "Chat, voice"]), "Chat, voice, Email"
     ).options == [("Email", True), ("Chat, voice", True)]
     assert ("cohort", "B") in view.meta
+
+
+def test_options_are_recognised_as_the_library_splits_them():
+    # Case and spacing do not hide a chosen option, and what the participant
+    # wrote under "Other" stays one entry, commas and all.
+    item = CheckboxItem(options=["Email", "Chat, voice"], with_other=True)
+    assert _survey_answer(item, "email, Chat,  voice, red, green").options == [
+        ("Email", True),
+        ("Chat, voice", True),
+        ("Other: red, green", True),
+    ]
