@@ -869,8 +869,12 @@ async def refresh(
     #
     # TODO(session-lifetime): every rotation starts the new token's lifetime
     # afresh (`now() + expiry`), so a session that keeps refreshing never
-    # ends -- there is no absolute cap on a family. See
-    # plans/session-lifetime.md before changing how expiry is computed here.
+    # ends -- there is no absolute cap on a family. The usual fix records when
+    # the family started (at login, copied on rotation) and caps each new
+    # token's expiry, and the extended cookie's Max-Age, at that plus an
+    # absolute lifetime, answering 401 once it has passed. Still to decide:
+    # the caps for normal and extended sessions, and where families from
+    # before the change start counting.
     new_access = create_auth_token(
         user_id=user.id, scope=user.scope, preview_features=user.preview_features
     )

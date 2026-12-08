@@ -628,6 +628,16 @@ Entries before the list existed used `explore` for what is now `codebook`.
    - Ensure compatibility with ainterviewer library's `IOProtocol`
    - Test message serialization/deserialization
 
+### Local plans
+
+Plans for work in progress live in `docs/plans/`, which `.git/info/exclude`
+keeps out of the repository: they are one checkout's notes, not the
+project's. Nothing tracked points at one -- no code, comment, docstring,
+AGENTS.md section or commit message -- because nobody else can open it, and
+it moves or goes once the work is done. Write what a reader needs where they
+read it: the reason in the comment itself, a design that outlives the change
+in a section of this file. A finished plan moves to `docs/plans/archive/`.
+
 ### Working with ainterviewer Library
 
 The library is in editable mode from `../lib`. Changes to the library are immediately reflected:
