@@ -37,7 +37,6 @@ from ainterviewer.interview_guides.survey_items import (
     RankingItem,
     SliderItem,
     TimeItem,
-    split_checkbox_answer,
 )
 from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
 
@@ -233,8 +232,13 @@ def _numeric_distribution(
     return buckets, stats
 
 
+#: The items `_categorical_counts` counts: one choice, or several, from a list
+#: of options.
+type _Choice = RadioItem | LikertItem | CheckboxItem
+
+
 def _categorical_counts(
-    options: list[str], answers: list[_Answer], *, multi: bool
+    item: _Choice, answers: list[_Answer]
 ) -> tuple[list[CategoryCount], int, int]:
     """Count answers against the authored options, keeping the authored order.
 
@@ -257,6 +261,7 @@ def _categorical_counts(
 
     Returns `(counts, hidden_values, hidden_answers)`.
     """
+    options = item.options
     authored = index_options(options)
     counts = [0] * len(options)
     by_language: list[Counter[str]] = [Counter() for _ in options]
@@ -269,14 +274,11 @@ def _categorical_counts(
             else None
         )
 
-        values = (
-            # Both spellings, so an option holding a comma is kept whole in
-            # whichever language the respondent answered.
-            split_checkbox_answer(answer.content, [*options, *(answer.options or [])])
-            if multi
-            else [answer.content]
-        )
-        for value in values:
+        # What was chosen is read with the item the respondent saw: their
+        # answer is made of its options, in their language. The authored item
+        # stands in where there is no snapshot, or it was another kind of item.
+        seen = answer.item if isinstance(answer.item, type(item)) else item
+        for value in seen.chosen_options(answer.content):
             normalized = normalize_answer(value)
             if not normalized:
                 continue
@@ -342,7 +344,9 @@ def _grid_rows(
         GridRowDistribution(
             id=row.id,
             label=row.text,
-            counts=_categorical_counts(item.options, by_row[row.id], multi=False)[0],
+            counts=_categorical_counts(
+                LikertItem(options=item.options), by_row[row.id]
+            )[0],
             n_answered=len(by_row[row.id]),
         )
         for row in item.rows
@@ -564,17 +568,9 @@ def _build_distribution(
             samples = values
 
     match item:
-        case RadioItem() | LikertItem():
+        case RadioItem() | LikertItem() | CheckboxItem():
             kind = DistributionKind.CATEGORICAL
-            counts, hidden_values, hidden_answers = _categorical_counts(
-                item.options, answers, multi=False
-            )
-
-        case CheckboxItem():
-            kind = DistributionKind.CATEGORICAL
-            counts, hidden_values, hidden_answers = _categorical_counts(
-                item.options, answers, multi=True
-            )
+            counts, hidden_values, hidden_answers = _categorical_counts(item, answers)
 
         case LikertGridItem():
             kind = DistributionKind.GRID

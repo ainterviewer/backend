@@ -42,7 +42,6 @@ from ainterviewer.interview_guides.survey_items import (
     RadioItem,
     SliderItem,
     TimeItem,
-    split_checkbox_answer,
 )
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
@@ -354,8 +353,7 @@ def values_of(row: AnswerRow) -> list[Value]:
         return []
 
     index = index_options(options)
-    multiple = isinstance(row.item, CheckboxItem)
-    parts = split_checkbox_answer(row.content, options) if multiple else [row.content]
+    parts = row.item.chosen_options(row.content)
 
     values: list[Value] = []
     for part in parts:

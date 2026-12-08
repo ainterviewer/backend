@@ -11,7 +11,7 @@ from collections.abc import Sequence
 
 from ...db.tables import InterviewTable, MessageTable
 from ...schemas.partner import PartnerSurveyAnswer, PartnerTranscriptPublic, PartnerTurn
-from ..exports.reading import chosen_options, item_options, read_messages
+from ..exports.reading import item_options, read_messages
 
 
 def build_transcript(
@@ -34,7 +34,7 @@ def build_transcript(
             survey = PartnerSurveyAnswer(
                 item_type=str(read.item.type),
                 options=item_options(read.item),
-                chosen=chosen_options(read.item, read.answer),
+                chosen=read.item.chosen_options(read.answer),
             )
         turns.append(
             PartnerTurn(

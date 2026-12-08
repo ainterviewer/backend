@@ -36,7 +36,7 @@ from ...types import ExternalParam, InterviewType
 from ...utils import as_aware
 from . import markup
 from .markup import Span
-from .reading import chosen_options, clean, item_options, read_messages
+from .reading import clean, item_options, read_messages
 from .rendering import render_pdf
 
 ExportFormat = Literal["csv", "xlsx", "docx", "pdf"]
@@ -193,7 +193,7 @@ def _survey_answer(item: Any, answer: str) -> SurveyAnswer:
             scale = " – ".join(ends)
         return SurveyAnswer(kind=kind, options=[], answer=described, scale=scale)
 
-    chosen = chosen_options(item, answer)
+    chosen = item.chosen_options(answer)
     marked = [(option, option in chosen) for option in options]
     marked += [(f"Other: {value}", True) for value in chosen if value not in options]
     return SurveyAnswer(kind=kind, options=marked, answer=described)
