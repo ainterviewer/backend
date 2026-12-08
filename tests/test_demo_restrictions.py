@@ -28,7 +28,6 @@ from app.api.dashboard.versions import save_content_version
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectFolderTable,
     ProjectTable,
@@ -39,6 +38,7 @@ from app.schemas.common import PageParams
 from app.schemas.content import ContentVersionCreate
 from app.schemas.interviews import InterviewFilterParams, InterviewSelection
 from app.types import ErrorCode, InterviewType, Scope
+from tests.helpers import create_schema
 
 DEMO = AuthToken(user_id=uuid.uuid4(), scope=Scope.DEMO)
 USER = AuthToken(user_id=uuid.uuid4(), scope=Scope.USER)
@@ -48,7 +48,7 @@ TESTS = [InterviewType.MANUAL_TEST, InterviewType.SYNTHETIC_TEST]
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

@@ -16,7 +16,6 @@ from ainterviewer.interview_guides.survey_items import CheckboxItem, RadioItem
 from ainterviewer.types import InterviewStatus, MessageRole
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectFolderTable,
     ProjectTable,
@@ -31,6 +30,7 @@ from app.services.exports.transcripts import (
     export_interviews,
 )
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 PROJECT_ID = uuid.uuid4()
 UTC = ZoneInfo("UTC")
@@ -148,7 +148,7 @@ def test_archive_has_one_file_per_interview(format):
 
 def test_summaries_stay_inside_the_project():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

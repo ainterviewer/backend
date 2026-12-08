@@ -33,9 +33,10 @@ from app.db.search.survey_answers import (
     matching_interviews,
 )
 from app.db.sqlite.regexp import register_regexp
-from app.db.tables import Base, InterviewTable, MessageTable, ProjectContentTable
+from app.db.tables import InterviewTable, MessageTable, ProjectContentTable
 from app.schemas.monitoring import ItemDistributionParams
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 
@@ -52,7 +53,7 @@ def _question(prompt, item) -> Question:
 def session():
     engine = create_engine("sqlite://")
     register_regexp(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(
             ProjectContentTable(

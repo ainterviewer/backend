@@ -14,8 +14,9 @@ from sqlalchemy.orm import Session
 from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import MessageRole
 from app.db.repositories.interview import InterviewRepository
-from app.db.tables import Base, InterviewTable, ProjectFolderTable, ProjectTable
+from app.db.tables import InterviewTable, ProjectFolderTable, ProjectTable
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 PROJECT = uuid.uuid4()
@@ -25,7 +26,7 @@ INTERVIEW = uuid.uuid4()
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(ProjectFolderTable(id=FOLDER, title="Folder"))
         session.add(

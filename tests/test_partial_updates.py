@@ -14,15 +14,16 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base, UserTable
+from app.db.tables import UserTable
 from app.main import app
 from app.schemas.users import RegisterRequest, UserCreate, UserSelfUpdate
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

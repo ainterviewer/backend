@@ -17,7 +17,6 @@ from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import InterviewGoneError
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectFolderTable,
     ProjectTable,
@@ -25,6 +24,7 @@ from app.db.tables import (
 )
 from app.db.utils import is_foreign_key_violation
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def db():
     engine = create_engine("sqlite://")
 
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

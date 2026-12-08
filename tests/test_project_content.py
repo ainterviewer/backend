@@ -33,9 +33,9 @@ from app.db.crud import InterviewDataBase
 from app.db.repositories import project as project_repository
 from app.db.repositories.errors import NotPublishedError, ProjectLanguageError
 from app.db.repositories.project import render_default_guide
-from app.db.tables import Base, ProjectContentTable, ProjectFolderTable, UserTable
+from app.db.tables import ProjectContentTable, ProjectFolderTable, UserTable
 from app.types import ContentPart
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 
 @pytest.fixture
@@ -46,7 +46,7 @@ def db():
     def _enforce(dbapi_connection, _):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

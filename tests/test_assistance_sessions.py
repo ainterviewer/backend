@@ -17,7 +17,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from app.db.repositories.assistance import AssistanceRepository
-from app.db.tables import Base
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 OTHER_PROJECT = uuid.uuid4()
@@ -28,7 +28,7 @@ OTHER_USER = uuid.uuid4()
 @pytest.fixture
 def repo():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield AssistanceRepository(session)
 

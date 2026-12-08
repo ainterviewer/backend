@@ -16,8 +16,9 @@ from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, TestType
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import ContentRevisionError
-from app.db.tables import Base, TestSetupTable
+from app.db.tables import TestSetupTable
 from app.services.synthesize import core
+from tests.helpers import create_schema
 
 pytestmark = pytest.mark.anyio
 
@@ -89,7 +90,7 @@ def test_blank_answers_are_left_out():
 
 def test_answers_round_trip_and_a_stale_save_is_refused():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         setup = TestSetupTable(
             project_id=uuid.uuid4(),

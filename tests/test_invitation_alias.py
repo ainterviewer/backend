@@ -16,16 +16,17 @@ from ainterviewer.utils import now
 from app.api import auth as auth_api
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import InvitationAliasTakenError
-from app.db.tables import Base, UserTable
+from app.db.tables import UserTable
 from app.errors import AppError
 from app.schemas.users import InvitationCreate, InvitationUpdate, RegisterRequest
 from app.types import ErrorCode, Scope
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

@@ -22,7 +22,6 @@ from app.db.crud import InterviewDataBase
 from app.db.repositories.webhook import WebhookRepository
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
-    Base,
     InterviewTable,
     MessageTable,
     ProjectFolderTable,
@@ -31,6 +30,7 @@ from app.db.tables import (
     WebhookDeliveryTable,
 )
 from app.types import DeliveryStatus, InterviewType, WebhookEvent
+from tests.helpers import create_schema
 
 ALL_EVENTS = list(WebhookEvent)
 SECRET_ANSWER = "my GP prescribed me something I would rather not say"
@@ -40,7 +40,7 @@ SECRET_ANSWER = "my GP prescribed me something I would rather not say"
 def setup():
     engine = create_engine("sqlite://")
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

@@ -28,10 +28,10 @@ from app.api import auth as auth_api
 from app.auth import AuthToken, hash_token
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import EmailTakenError
-from app.db.tables import Base
 from app.errors import AppError
 from app.schemas.users import ConfirmEmailChangeRequest, UpdateEmailRequest, UserCreate
 from app.types import ErrorCode, Scope
+from tests.helpers import create_schema
 
 EMAIL = "researcher@example.com"
 NEW_EMAIL = "new@example.com"
@@ -41,7 +41,7 @@ PASSWORD = "password"
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

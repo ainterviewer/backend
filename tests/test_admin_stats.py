@@ -26,11 +26,12 @@ from app.db.repositories.stats import (
     ProjectDayRow,
     UserRow,
 )
-from app.db.tables import Base, UserActivityTable, UserTable
+from app.db.tables import UserActivityTable, UserTable
 from app.dependencies import get_db
 from app.main import app
 from app.services.admin_stats import build_admin_stats
 from app.types import InterviewType, Scope
+from tests.helpers import create_schema
 
 TZ = lib_settings.tzinfo
 
@@ -51,7 +52,7 @@ def setup():
     def _enforce(dbapi_connection, _):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         admin = UserTable(
             email="a@example.com", password="x", first_name="Ada", scope=Scope.ADMIN

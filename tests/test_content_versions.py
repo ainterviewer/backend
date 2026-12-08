@@ -30,7 +30,6 @@ from app.db.repositories.errors import (
     PublishError,
 )
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectContentTable,
     ProjectContentVersionTable,
@@ -41,6 +40,7 @@ from app.db.tables import (
 from app.db.versioning import Bump, classify
 from app.errors import AppError
 from app.types import ContentPart, ContentVersionKind, InterviewType
+from tests.helpers import create_schema
 
 
 @pytest.fixture
@@ -51,7 +51,7 @@ def db():
     def _enforce(dbapi_connection, _):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="Ada")
         folder = ProjectFolderTable(title="f")

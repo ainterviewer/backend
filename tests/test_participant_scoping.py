@@ -24,7 +24,6 @@ from app.api.dashboard.participants import (
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     ParticipantTable,
     ProjectFolderTable,
     ProjectParticipantTable,
@@ -33,6 +32,7 @@ from app.db.tables import (
 )
 from app.schemas.participants import ParticipantUpdate
 from app.types import Scope
+from tests.helpers import create_schema
 
 # The routes are called directly, so their role dependencies never run; any
 # token satisfies the signature.
@@ -42,7 +42,7 @@ TOKEN = AuthToken(user_id=uuid.uuid4(), scope=Scope.USER)
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

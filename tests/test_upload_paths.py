@@ -17,12 +17,12 @@ from app.api.files import safe_suffix
 from app.auth import AuthToken
 from app.collab.parts import LIVE_PARTS
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base, CollaboratorTable, ProjectFolderTable, UserTable
+from app.db.tables import CollaboratorTable, ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
 from app.types import CollaboratorRole, ContentPart, Scope
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 
 @pytest.fixture
@@ -32,7 +32,7 @@ def setup(tmp_path, monkeypatch):
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="Ada")

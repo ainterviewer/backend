@@ -15,7 +15,6 @@ from sqlalchemy.orm import Session
 from app.api.main import releases
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base
 from app.platform_release import (
     LEGACY_PREVIEW,
     GitHashes,
@@ -23,6 +22,7 @@ from app.platform_release import (
     PlatformManifest,
 )
 from app.types import PreviewFeature, Scope
+from tests.helpers import create_schema
 
 
 def manifest(version: str, highlights: list[Highlight] | None) -> PlatformManifest:
@@ -49,7 +49,7 @@ CODEBOOK = Highlight(kind="new", title="Code your interviews", feature="codebook
 def db():
     """Releases stored for real, so `feature` must survive the JSONB round trip."""
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         db = InterviewDataBase(session)
         db.set_platform_release(manifest("2026.10-01", None))

@@ -27,7 +27,6 @@ from ainterviewer.types import MessageRole
 from app.db.repositories.interview import InterviewRepository
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
-    Base,
     InterviewTable,
     MessageReportReadTable,
     MessageReportTable,
@@ -40,6 +39,7 @@ from app.db.utils import fix_nested_columns, messages_to_dataframe, write_messag
 from app.schemas.interviews import MessagePublic
 from app.schemas.reports import MessageReportCreate, MessageReportPublic
 from app.types import InterviewType, ReportReason, ReportStatus
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 PROJECT = uuid.uuid4()
@@ -51,7 +51,7 @@ THEIRS = uuid.uuid4()
 def engine():
     engine = create_engine("sqlite://")
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     return engine
 
 

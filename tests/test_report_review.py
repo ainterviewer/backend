@@ -23,7 +23,6 @@ from ainterviewer.types import MessageRole
 from app.db.repositories.interview import InterviewRepository
 from app.db.repositories.reports import ReportRepository
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     InterviewTable,
     MessageReportReadTable,
@@ -35,6 +34,7 @@ from app.db.tables import (
 )
 from app.schemas.reports import MessageReportCreate
 from app.types import CollaboratorRole, InterviewType, ReportReason, ReportStatus
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 OURS = uuid.uuid4()
@@ -46,7 +46,7 @@ QUESTION = "How much do you earn?"
 def session():
     """Two projects, each with one interview holding one question."""
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(ProjectFolderTable(id=FOLDER, title="Folder"))
         for project_id in (OURS, THEIRS):

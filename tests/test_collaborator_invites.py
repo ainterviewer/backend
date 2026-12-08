@@ -30,7 +30,7 @@ from app.db.repositories.errors import (
     CollaboratorInviteInvalidError,
 )
 from app.db.sqlite import register_sqlite
-from app.db.tables import Base, CollaboratorInviteTable
+from app.db.tables import CollaboratorInviteTable
 from app.schemas.projects import (
     CollaboratorInviteCreate,
     CollaboratorInviteRequest,
@@ -38,6 +38,7 @@ from app.schemas.projects import (
 )
 from app.schemas.users import UserCreate, UserSelfUpdate
 from app.types import CollaboratorRole, Scope
+from tests.helpers import create_schema
 
 
 def make_user(db, email, first_name):
@@ -50,7 +51,7 @@ def make_user(db, email, first_name):
 def db():
     engine = create_engine("sqlite://")
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

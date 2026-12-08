@@ -19,10 +19,11 @@ from app.api.dashboard import folders as folders_api
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import LastAdminError, RoleAboveOwnError
-from app.db.tables import Base, CollaboratorTable
+from app.db.tables import CollaboratorTable
 from app.schemas.projects import CollaboratorInviteCreate
 from app.schemas.users import UserCreate
 from app.types import CollaboratorRole, Scope
+from tests.helpers import create_schema
 
 ADMIN = CollaboratorRole.ADMIN
 EDITOR = CollaboratorRole.EDITOR
@@ -32,7 +33,7 @@ VIEWER = CollaboratorRole.VIEWER
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

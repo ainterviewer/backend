@@ -12,6 +12,7 @@ from app.db.seed.accounts import create as create_accounts
 from app.db.seed.ids import seed_uuid, stable_ids
 from app.db.seed.projects import create as create_projects
 from app.db.tables import Base, ProjectFolderTable
+from tests.helpers import create_schema
 
 
 def _seed(*, random_uuids=False):
@@ -21,7 +22,7 @@ def _seed(*, random_uuids=False):
     def enforce_foreign_keys(connection, _):
         connection.execute("PRAGMA foreign_keys=ON")
 
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     try:
         with Session(engine) as session:
             db = InterviewDataBase(session)

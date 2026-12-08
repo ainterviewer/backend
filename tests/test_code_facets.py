@@ -15,8 +15,9 @@ from ainterviewer.types import EmbeddingKind
 from app.api.dashboard.analysis.embeddings import code_facets
 from app.db.repositories.embedding import CodeCoverage
 from app.db.search.code_lookup import CodeIndex
-from app.db.tables import Base, CodeTable
+from app.db.tables import CodeTable
 from app.types import CodeKind
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 WELLBEING = uuid.uuid4()
@@ -29,7 +30,7 @@ COMMUTE = uuid.uuid4()
 def index():
     """One branch of two codes under a group, and one code outside it."""
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     session = Session(engine)
     session.add_all(
         [

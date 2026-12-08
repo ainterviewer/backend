@@ -14,13 +14,13 @@ from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.settings import settings as lib_settings
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectFolderTable,
     ProjectTable,
     UserTable,
 )
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 APP_TZ = lib_settings.tzinfo
 UTC = ZoneInfo("UTC")
@@ -32,7 +32,7 @@ CREATED = datetime.datetime(2026, 8, 21, 1, 0, tzinfo=APP_TZ)
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

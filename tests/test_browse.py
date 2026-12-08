@@ -35,7 +35,6 @@ from app.db.repositories.project import ProjectRepository, render_default_guide
 from app.db.search.keyword_query import KeywordQueryError
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import (
-    Base,
     CodeTable,
     CodingTable,
     EmbeddingTable,
@@ -45,6 +44,7 @@ from app.db.tables import (
 )
 from app.schemas.embeddings import INTERVIEW_PREVIEW_TURNS, EmbeddingSearchHit
 from app.types import CodeKind, EmbeddingTask, InterviewType, TurnRole
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 
@@ -72,7 +72,7 @@ def session():
     # REGEXP of its own -- the app registers one per connection and so must
     # anything that queries with it.
     register_regexp(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(
             ProjectContentTable(

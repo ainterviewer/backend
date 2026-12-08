@@ -23,7 +23,6 @@ from app.api.websockets.interviews.ai import with_interviewer_model
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     IntervieweeTable,
     InterviewTable,
     MessageTable,
@@ -33,6 +32,7 @@ from app.db.tables import (
 from app.schemas.testing import SynthesizeRequest
 from app.types import InterviewType, Scope
 from tests.conftest import TEST_ONLY_MODEL
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 LOCAL = "openai/gpt-oss-120b"
@@ -41,7 +41,7 @@ LOCAL = "openai/gpt-oss-120b"
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield session
 

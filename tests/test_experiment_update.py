@@ -18,7 +18,6 @@ from app.api.dashboard.experiments import create_experiment, update_experiment
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     ExperimentAssignmentTable,
     ProjectFolderTable,
@@ -31,12 +30,13 @@ from app.schemas.projects import (
     ExperimentUpdate,
 )
 from app.types import CollaboratorRole, ExperimentAllocation, Scope
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         owner = UserTable(email="o@example.com", password="x", first_name="O")
         user = UserTable(email="u@example.com", password="x", first_name="U")

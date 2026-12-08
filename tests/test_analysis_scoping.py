@@ -23,7 +23,6 @@ from app.db.repositories.analysis import AnalysisRepository
 from app.db.repositories.errors import CodebookError, CodingError
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     InterviewTable,
     MessageTable,
@@ -38,6 +37,7 @@ from app.schemas.analysis import (
     MessageCommentCreate,
 )
 from app.types import CodeKind, CollaboratorRole, InterviewType, Scope
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 OURS = uuid.uuid4()
@@ -56,7 +56,7 @@ def session():
     """
     engine = create_engine("sqlite://")
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         folder = ProjectFolderTable(id=FOLDER, title="Folder")
         session.add(folder)

@@ -25,7 +25,6 @@ from app.db.crud import InterviewDataBase
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
     ApiKeyTable,
-    Base,
     InterviewTable,
     MessageTable,
     ProjectFolderTable,
@@ -38,6 +37,7 @@ from app.ratelimit import MemoryRateLimiter
 from app.schemas.partner import PartnerErrorCode
 from app.settings import app_settings
 from app.types import ApiScope, ErrorCode, InterviewType
+from tests.helpers import create_schema
 
 ALL_SCOPES = list(ApiScope)
 SNAPSHOT = Path(__file__).parent / "snapshots" / "partner_openapi.json"
@@ -68,7 +68,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
         poolclass=StaticPool,
     )
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     session = Session(engine)
     user = UserTable(email="a@example.com", password="x", first_name="A")
     folder = ProjectFolderTable(title="mine")

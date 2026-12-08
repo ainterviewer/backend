@@ -19,13 +19,13 @@ from app.api.dashboard.consent_attachments import prune_consent_attachments
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import NotPublishedError
-from app.db.tables import Base, CollaboratorTable, ProjectFolderTable, UserTable
+from app.db.tables import CollaboratorTable, ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
 from app.storage import projects as project_storage
 from app.types import CollaboratorRole, Scope
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 PDF = b"%PDF-1.7\n%\xe2\xe3\xcf\xd3\n1 0 obj<<>>endobj\ntrailer<<>>\n%%EOF\n"
 
@@ -37,7 +37,7 @@ def setup(tmp_path, monkeypatch):
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="Ada")

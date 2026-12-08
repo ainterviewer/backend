@@ -9,13 +9,13 @@ from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import InterviewEndReason, InterviewStatus
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     InterviewTable,
     ProjectFolderTable,
     ProjectTable,
     UserTable,
 )
 from app.types import CompletionRedirects, InterviewType, render_redirect_url
+from tests.helpers import create_schema
 
 COMPLETE = "https://panel.example/z/Complete?id={{ rid }}"
 SCREENED = "https://panel.example/z/Screened"
@@ -86,7 +86,7 @@ def test_a_missing_value_is_filled_in_empty_and_reported():
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

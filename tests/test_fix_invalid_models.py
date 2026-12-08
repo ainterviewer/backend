@@ -18,7 +18,6 @@ from ainterviewer.types import TestType
 from app.db.cli import invalid_model_changes
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     ProjectContentTable,
     ProjectFolderTable,
     TestRunTable,
@@ -27,7 +26,7 @@ from app.db.tables import (
 )
 from app.db.triggers import register_trigger_functions
 from app.types import TestRunStatus
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 OLD = "an-old-model"
 
@@ -41,7 +40,7 @@ def db():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

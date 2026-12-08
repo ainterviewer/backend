@@ -22,11 +22,12 @@ from ainterviewer.utils import now
 from app.api import auth as auth_api
 from app.auth import hash_token
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base, RefreshTokenTable, UserTable
+from app.db.tables import RefreshTokenTable, UserTable
 from app.errors import AppError
 from app.schemas.users import LoginRequest, UserCreate
 from app.settings import app_settings
 from app.types import ErrorCode
+from tests.helpers import create_schema
 
 EMAIL = "researcher@example.com"
 PASSWORD = "a-password"
@@ -37,7 +38,7 @@ REMEMBERED = f"Max-Age={int(_EXTENDED.total_seconds())}"
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

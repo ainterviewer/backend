@@ -14,11 +14,12 @@ from sqlalchemy.pool import StaticPool
 
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base, CollaboratorTable, ProjectFolderTable, UserTable
+from app.db.tables import CollaboratorTable, ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
 from app.types import CollaboratorRole, Scope
+from tests.helpers import create_schema
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def setup():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     with Session(engine) as session:
         admin = UserTable(email="a@example.com", password="x", first_name="Ada")

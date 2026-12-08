@@ -21,7 +21,6 @@ from app.db.repositories.project import render_default_guide
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
     AccessRequestTable,
-    Base,
     CollaboratorTable,
     ExperimentTable,
     InterviewTable,
@@ -32,7 +31,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.storage.cleanup import orphaned_storage
 from app.types import CollaboratorRole, InterviewType, Scope
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 
 class World:
@@ -62,7 +61,7 @@ def world(tmp_path, monkeypatch):
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     w = World(engine, storage)
 
     with w.session() as session:

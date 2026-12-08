@@ -14,17 +14,18 @@ from sqlalchemy.orm import Session
 from app.api import auth as auth_api
 from app.auth import AuthToken, create_auth_token
 from app.db.crud import InterviewDataBase
-from app.db.tables import Base, UserTable
+from app.db.tables import UserTable
 from app.dependencies import require_preview
 from app.errors import AppError
 from app.schemas.users import InvitationCreate, RegisterRequest, UserAdminUpdate
 from app.types import ErrorCode, PreviewFeature, Scope
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

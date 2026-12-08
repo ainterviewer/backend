@@ -21,8 +21,9 @@ from ainterviewer.interview_guides import (
 )
 from app.db.crud import InterviewDataBase
 from app.db.repositories import project as project_repository
-from app.db.tables import Base, ProjectContentTable, ProjectFolderTable, UserTable
+from app.db.tables import ProjectContentTable, ProjectFolderTable, UserTable
 from app.types import ContentError, ContentPart
+from tests.helpers import create_schema
 
 
 @pytest.fixture
@@ -34,7 +35,7 @@ def db(tmp_path):
     def _enforce(dbapi_connection, _):
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     @contextmanager
     def session():

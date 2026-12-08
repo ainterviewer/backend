@@ -17,8 +17,9 @@ from sqlalchemy.orm import Session
 
 from app.db.search.code_lookup import CodeIndex, resolve_all
 from app.db.search.keyword_query import And, CodeTerm, KeywordQueryError, Node, parse
-from app.db.tables import Base, CodeTable, ProjectFolderTable, ProjectTable
+from app.db.tables import CodeTable, ProjectFolderTable, ProjectTable
 from app.types import CodeKind
+from tests.helpers import create_schema
 
 
 def tree(query: str) -> Node:
@@ -61,7 +62,7 @@ THEIR_SECRET = uuid.uuid4()
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(ProjectFolderTable(id=FOLDER, title="Folder"))
         for project_id in (OURS, THEIRS):

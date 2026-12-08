@@ -16,8 +16,9 @@ from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
 from app.api.websockets.interviews.replay import resume_message
 from app.db.repositories.interview import InterviewRepository
-from app.db.tables import Base, InterviewTable
+from app.db.tables import InterviewTable
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 INTERVIEW = uuid.uuid4()
@@ -36,7 +37,7 @@ QUESTION = {"section": 0, "main_question": 0}
 @pytest.fixture
 def interviews():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(
             InterviewTable(

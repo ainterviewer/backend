@@ -27,7 +27,7 @@ from ainterviewer.types import InterviewStatus, MessageRole
 from app.db.search.places import guide_places, project_places
 from app.db.search.survey_answers import answer_rows
 from app.db.sqlite.regexp import register_regexp
-from app.db.tables import Base, InterviewTable, MessageTable
+from app.db.tables import InterviewTable, MessageTable
 from app.schemas.interviews import InterviewSummaryPublic
 from app.services.exports.survey import (
     Respondent,
@@ -35,6 +35,7 @@ from app.services.exports.survey import (
     survey_table,
 )
 from app.types import ExternalParam, InterviewType
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 UTC = ZoneInfo("UTC")
@@ -88,7 +89,7 @@ GENDER_ID, DAY_ID, SATISFACTION_ID = (
 def session():
     engine = create_engine("sqlite://")
     register_regexp(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield session
 

@@ -19,7 +19,6 @@ from ainterviewer.types import Interviewer
 from app.auth import AuthToken, InterviewToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     InterviewTable,
     ProjectFolderTable,
@@ -30,6 +29,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.storage import projects as project_storage
 from app.types import CollaboratorRole, InterviewType, Scope
+from tests.helpers import create_schema
 
 PNG = b"\x89PNG\r\n\x1a\n" + b"\x00" * 16
 
@@ -64,7 +64,7 @@ def setup(tmp_path, monkeypatch):
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="Ada")

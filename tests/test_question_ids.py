@@ -17,8 +17,9 @@ from ainterviewer.interview_guides import InterviewGuide, Question, QuestionSect
 from ainterviewer.types import EmbeddingKind, MessageRole
 from app.db.repositories.embedding import EmbeddingRepository, PendingEmbedding
 from app.db.repositories.interview import InterviewRepository
-from app.db.tables import Base, EmbeddingTable, InterviewTable, MessageTable
+from app.db.tables import EmbeddingTable, InterviewTable, MessageTable
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 
@@ -37,7 +38,7 @@ A, B = (q.id for q in GUIDE.question_sections[0].questions)
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield session
 

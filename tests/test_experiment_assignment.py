@@ -24,7 +24,6 @@ from sqlalchemy.pool import StaticPool
 from ainterviewer.types import InterviewStatus
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     ExperimentAssignmentTable,
     ExperimentTable,
     InterviewTable,
@@ -37,7 +36,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.schemas.projects import ExperimentCreate, ExperimentProjectCreate
 from app.types import ExperimentAllocation, ProjectStatus
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 
 @pytest.fixture
@@ -53,7 +52,7 @@ def engine():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     return engine
 
 

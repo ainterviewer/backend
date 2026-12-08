@@ -18,7 +18,6 @@ from sqlalchemy.orm import Session
 from ainterviewer.types import TestType
 from ainterviewer.utils import now
 from app.db.tables import (
-    Base,
     ProjectFolderTable,
     ProjectTable,
     TestRunTable,
@@ -26,13 +25,14 @@ from app.db.tables import (
     UserTable,
 )
 from app.db.triggers import install_triggers, register_trigger_functions
+from tests.helpers import create_schema
 
 
 def _engine(url: str = "sqlite://", *, register: bool = True):
     engine = create_engine(url)
     if register:
         register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with engine.begin() as connection:
         install_triggers(connection)
     return engine

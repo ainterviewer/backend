@@ -17,7 +17,6 @@ from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     ProjectFolderTable,
     ProjectTable,
@@ -28,6 +27,7 @@ from app.dependencies import ResourceRoleChecker, ScopeChecker, get_db
 from app.main import app
 from app.services.webhooks import urls
 from app.types import CollaboratorRole, DeliveryStatus, PreviewFeature, Scope
+from tests.helpers import create_schema
 
 PUBLIC = "93.184.215.14"
 
@@ -81,7 +81,7 @@ def env(monkeypatch: pytest.MonkeyPatch):
         "sqlite://", poolclass=StaticPool, connect_args={"check_same_thread": False}
     )
     register_sqlite(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     session = Session(engine)
     admin = UserTable(email="admin@example.com", password="x", first_name="A")
     editor = UserTable(email="editor@example.com", password="x", first_name="E")

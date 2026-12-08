@@ -33,7 +33,6 @@ from app.db.crud import InterviewDataBase
 from app.db.repositories.embedding import EmbeddingFilters
 from app.db.repositories.project import render_default_guide
 from app.db.tables import (
-    Base,
     CodeTable,
     ProjectContentTable,
     ProjectFolderTable,
@@ -42,6 +41,7 @@ from app.db.tables import (
 from app.dependencies import get_db
 from app.errors import add_error_handlers
 from app.types import CodeKind
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 PROJECT = uuid.uuid4()
@@ -72,7 +72,7 @@ def client():
         connect_args={"check_same_thread": False},
         poolclass=StaticPool,
     )
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     session = Session(engine)
     session.add(ProjectFolderTable(id=FOLDER, title="Folder"))
     session.add(

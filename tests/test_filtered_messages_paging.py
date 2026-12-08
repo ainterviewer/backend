@@ -18,13 +18,13 @@ from ainterviewer.interview_guides import InterviewGuide
 from ainterviewer.types import MessageRole
 from app.db.repositories.analysis import AnalysisRepository
 from app.db.tables import (
-    Base,
     InterviewTable,
     MessageTable,
     ProjectFolderTable,
     ProjectTable,
 )
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 N_INTERVIEWS = 4
 N_MESSAGES = 7
@@ -33,7 +33,7 @@ N_MESSAGES = 7
 @pytest.fixture
 def seeded():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         folder = ProjectFolderTable(title="Folder")
         project = ProjectTable(folder=folder, title="Project", owner_id=uuid.uuid4())

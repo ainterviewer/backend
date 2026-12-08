@@ -16,7 +16,6 @@ from sqlalchemy.orm import Session
 
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import EmailTakenError
-from app.db.tables import Base
 from app.schemas.projects import CollaboratorInviteCreate
 from app.schemas.users import (
     AccessRequestCreate,
@@ -26,12 +25,13 @@ from app.schemas.users import (
     UpdateEmailRequest,
     UserCreate,
 )
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield InterviewDataBase(session)
 

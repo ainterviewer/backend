@@ -12,7 +12,6 @@ from ainterviewer.types import InterviewStatus
 from app.api.dashboard.participants import _selected_participant_ids
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     InterviewTable,
     ParticipantTable,
     ProjectFolderTable,
@@ -25,12 +24,13 @@ from app.schemas.participants import (
     ParticipantSelection,
 )
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 
 @pytest.fixture
 def db():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

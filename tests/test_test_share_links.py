@@ -22,7 +22,6 @@ from ainterviewer.utils import now
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     CollaboratorTable,
     InterviewTable,
     ProjectFolderTable,
@@ -33,6 +32,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.settings import app_secrets
 from app.types import CollaboratorRole, Scope
+from tests.helpers import create_schema
 
 
 def signed_in(token: str) -> TestClient:
@@ -52,7 +52,7 @@ def setup():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
 
     with Session(engine) as session:
         owner = UserTable(email="a@example.com", password="x", first_name="Ada")

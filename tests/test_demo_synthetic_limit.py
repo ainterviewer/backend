@@ -27,10 +27,11 @@ from app.api.me import get_my_demo_budget
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
 from app.db.repositories.test import TestRepository
-from app.db.tables import Base, TestRunTable, TestSetupTable, UserTable
+from app.db.tables import TestRunTable, TestSetupTable, UserTable
 from app.schemas.testing import SynthesizeRequest
 from app.settings import app_settings
 from app.types import Scope, TestRunStatus
+from tests.helpers import create_schema
 
 LIMITS = app_settings.app.demo_limits
 DEMO_ACTIVE_RUN_MAX_AGE = LIMITS.active_run_max_age.to_timedelta()
@@ -41,7 +42,7 @@ PROJECT = uuid.uuid4()
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         yield session
 

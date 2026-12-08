@@ -17,13 +17,13 @@ from ainterviewer.types import TestType
 from app.api.dashboard import synthesize
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
-    Base,
     ProjectFolderTable,
     ProjectTable,
     TestSetupTable,
     UserTable,
 )
 from app.dependencies import ResourceRoleChecker
+from tests.helpers import create_schema
 
 
 def _routes(predicate):
@@ -65,7 +65,7 @@ def test_there_are_test_routes_to_check():
 
 def test_test_in_project_is_scoped():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         mine = ProjectTable(

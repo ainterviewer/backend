@@ -24,7 +24,6 @@ from ainterviewer.types import MessageRole, MessageType
 from app.db.repositories.interview import SECURITY_TASK, InterviewRepository
 from app.db.repositories.reports import ReportRepository
 from app.db.tables import (
-    Base,
     InterviewTable,
     MessageReportTable,
     ProjectFolderTable,
@@ -33,6 +32,7 @@ from app.db.tables import (
 from app.db.utils import messages_to_dataframe
 from app.schemas.reports import MessageReportCreate
 from app.types import InterviewType, ReportReason, ReportSource
+from tests.helpers import create_schema
 
 FOLDER = uuid.uuid4()
 PROJECT = uuid.uuid4()
@@ -52,7 +52,7 @@ ASSESSMENT = {
 @pytest.fixture
 def session():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(ProjectFolderTable(id=FOLDER, title="Folder"))
         session.add(

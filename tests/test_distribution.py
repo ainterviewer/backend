@@ -24,11 +24,11 @@ from app.db.repositories.errors import (
     NotPublishedError,
     PublishError,
 )
-from app.db.tables import Base, ProjectFolderTable, UserTable
+from app.db.tables import ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.distribution import SPEECH, uses_of_test_only
 from tests.conftest import TEST_ONLY_MODEL
-from tests.helpers import ask_first_question
+from tests.helpers import ask_first_question, create_schema
 
 LOCAL = "openai/gpt-oss-120b"
 
@@ -52,7 +52,7 @@ def db():
         dbapi_connection.execute("PRAGMA foreign_keys=ON")
 
     register_trigger_functions(engine)
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         user = UserTable(email="a@example.com", password="x", first_name="A")
         folder = ProjectFolderTable(title="f")

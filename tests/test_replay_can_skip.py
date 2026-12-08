@@ -13,8 +13,9 @@ from ainterviewer.interview_guides import InterviewGuide, TimedMessage
 from ainterviewer.types import MessageRole
 from app.api.websockets.interviews.replay import replay_history
 from app.db.repositories.interview import InterviewRepository
-from app.db.tables import Base, InterviewTable
+from app.db.tables import InterviewTable
 from app.types import InterviewType
+from tests.helpers import create_schema
 
 PROJECT = uuid.uuid4()
 INTERVIEW = uuid.uuid4()
@@ -38,7 +39,7 @@ GUIDE = InterviewGuide.model_validate(
 @pytest.fixture
 def interviews():
     engine = create_engine("sqlite://")
-    Base.metadata.create_all(engine)
+    create_schema(engine)
     with Session(engine) as session:
         session.add(
             InterviewTable(
