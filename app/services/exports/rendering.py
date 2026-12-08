@@ -14,7 +14,6 @@ from pathlib import Path
 from typing import Any
 
 from jinja2 import Environment, FileSystemLoader, StrictUndefined, select_autoescape
-from weasyprint import HTML
 
 TEMPLATES_DIR = Path(__file__).parent / "templates"
 #: Relative URLs in the templates resolve here, which is how `@font-face`
@@ -35,5 +34,10 @@ def render_html(template: str, context: dict[str, Any]) -> str:
 
 
 def render_pdf(template: str, context: dict[str, Any]) -> bytes:
+    # Imported where used: WeasyPrint and its font tooling take over half a
+    # second to import, which every process importing the router would pay
+    # -- each test worker, each CLI command -- whether it exports or not.
+    from weasyprint import HTML
+
     html = render_html(template, context)
     return HTML(string=html, base_url=str(ASSETS_DIR)).write_pdf()

@@ -80,8 +80,6 @@ from dataclasses import dataclass, field
 from uuid import UUID
 
 import numpy as np
-from sklearn.cluster import HDBSCAN
-from sklearn.decomposition import PCA
 
 from ...types import Projection
 
@@ -231,6 +229,11 @@ def _project(
     # features, and the 2D scatter needs at least two.
     components = max(2, min(n_components, n_samples, n_features))
 
+    # Imported where used, like umap below: sklearn and the scipy it loads
+    # take half a second to import, which every process importing the router
+    # would pay -- each test worker, each CLI command -- clustering or not.
+    from sklearn.decomposition import PCA
+
     pca = PCA(n_components=components, svd_solver="full")
     reduced = pca.fit_transform(features)
 
@@ -356,6 +359,8 @@ def cluster_vectors(
             components=components,
             explained_variance_2d=explained_2d,
         )
+
+    from sklearn.cluster import HDBSCAN
 
     hdbscan = HDBSCAN(
         min_cluster_size=min_cluster_size,
