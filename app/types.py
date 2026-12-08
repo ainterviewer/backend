@@ -539,6 +539,21 @@ class WebhookEvent(StrEnum):
     INTERVIEW_ABANDONED = "interview.abandoned"
 
 
+class ApiScope(StrEnum):
+    """What a partner API key may read. The values are what partners see
+    and ask for: add new ones, never rename one.
+
+    `interviews:read` and `transcripts:read` are split so that a partner who
+    only needs to know who finished gets a key that cannot read what anyone
+    said.
+    """
+
+    #: An interview's metadata: status, timings, counts, link parameters.
+    INTERVIEWS_READ = "interviews:read"
+    #: What was said: the messages of an interview.
+    TRANSCRIPTS_READ = "transcripts:read"
+
+
 class DeliveryStatus(StrEnum):
     """Where a webhook delivery is in being sent."""
 
@@ -684,3 +699,7 @@ class ErrorCode(StrEnum):
     # A demo account calling a route that needs the user scope. Its own code
     # so the dashboard can tell "not with demo access" from any other refusal.
     DEMO_RESTRICTED = "demo_restricted"
+    # Partner API: a key that is missing, unknown, revoked or expired -- one
+    # code for all of them -- and a valid key without the scope a route needs.
+    API_KEY_INVALID = "api_key_invalid"
+    API_KEY_SCOPE = "api_key_scope"

@@ -10,6 +10,7 @@ from app.platform_release import Highlight, PlatformManifest
 from .migrations import alembic_config
 from .repositories import (
     AnalysisRepository,
+    ApiKeyRepository,
     AssistanceRepository,
     AuthRepository,
     ContentDocRepository,
@@ -68,6 +69,7 @@ class InterviewDataBase(PersistenceProtocol):
         self.reports: ReportRepository = ReportRepository(session)
         self.stats: StatsRepository = StatsRepository(session)
         self.webhooks: WebhookRepository = WebhookRepository(session)
+        self.api_keys: ApiKeyRepository = ApiKeyRepository(session)
 
     # ==================== Database Management ====================
 

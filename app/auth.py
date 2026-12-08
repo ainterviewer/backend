@@ -144,6 +144,19 @@ def generate_login_code() -> str:
     return f"{secrets.randbelow(10**6):06d}"
 
 
+#: The start of every partner API key, so secret scanners can find a leaked
+#: one.
+API_KEY_PREFIX = "aik"
+
+
+def generate_api_key() -> str:
+    """A new partner API key: `aik_live_...` in production, `aik_test_...`
+    anywhere else, so a staging key pasted into production reads as wrong at
+    a glance. Store only its `hash_token`."""
+    tag = "live" if app_settings.app_env == "production" else "test"
+    return f"{API_KEY_PREFIX}_{tag}_{secrets.token_urlsafe(32)}"
+
+
 def hash_token(raw_token: str) -> str:
     """SHA-256 hash a raw token/code for DB storage."""
     return hashlib.sha256(raw_token.encode()).hexdigest()

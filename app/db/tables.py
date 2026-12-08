@@ -58,6 +58,7 @@ from app.platform_release import PlatformManifest
 
 from ..types import (
     AccessRequestStatus,
+    ApiScope,
     CodeKind,
     CollaboratorRole,
     CompletionRedirects,
@@ -420,6 +421,9 @@ class ProjectFolderTable(Base):
     webhook_endpoints: Mapped[list["WebhookEndpointTable"]] = relationship(
         back_populates="folder", cascade="all, delete-orphan"
     )
+    api_keys: Mapped[list["ApiKeyTable"]] = relationship(
+        back_populates="folder", cascade="all, delete-orphan"
+    )
 
 
 ############
@@ -519,6 +523,44 @@ class WebhookDeliveryTable(Base):
     delivered_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
 
     endpoint: Mapped["WebhookEndpointTable"] = relationship(back_populates="deliveries")
+
+
+############
+# API keys #
+############
+
+
+class ApiKeyTable(Base):
+    """A partner's key to the partner API (`/api/v1`), for one folder.
+
+    Only the key's SHA-256 is stored: it is 256 random bits, so there is
+    nothing for a slow hash to protect, and a fast one can be looked up by
+    index on every request. Revoking is soft, so who had access when stays
+    on record; deleting the folder deletes its keys.
+    """
+
+    __tablename__ = "api_key"
+
+    folder_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("projectfolder.id", ondelete="CASCADE"), index=True
+    )
+    token_hash: Mapped[str] = mapped_column(unique=True, index=True)
+    #: The key's first characters (`aik_live_8Kj2`), to tell keys apart.
+    prefix: Mapped[str] = mapped_column()
+    name: Mapped[str] = mapped_column()
+    scopes: Mapped[list[ApiScope]] = mapped_column(PydanticJSONB(list[ApiScope]))
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), index=True, default=None
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    #: NULL for a key that never expires.
+    expires_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    #: Written at most once a minute per key, so reads stay reads.
+    last_used_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    revoked_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    revoked_reason: Mapped[str | None] = mapped_column(default=None)
+
+    folder: Mapped["ProjectFolderTable"] = relationship(back_populates="api_keys")
 
 
 class ProjectTable(Base):

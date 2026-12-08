@@ -499,5 +499,67 @@ def enable_webhook(endpoint_id: UUID, enabled: bool = typer.Option(True)):
     typer.echo(f"{endpoint.url}: {'enabled' if endpoint.enabled else 'disabled'}")
 
 
+# Partner API keys, likewise by hand until the dashboard can.
+
+
+@cli.command()
+def create_api_key(
+    folder_id: UUID,
+    name: str,
+    scope: list[str] = typer.Option(
+        None, help="A scope to grant (repeatable); interviews:read if none."
+    ),
+    days: int = typer.Option(365, help="Days until it expires; 0 for never."),
+):
+    """Issue a partner API key for a folder. Prints the key, which is shown
+    only now."""
+    import datetime
+
+    from ainterviewer.utils import now
+
+    from ..types import ApiScope
+
+    try:
+        scopes = [ApiScope(s) for s in scope] if scope else [ApiScope.INTERVIEWS_READ]
+    except ValueError as error:
+        raise typer.BadParameter(str(error)) from error
+    db = next(get_db())
+    key, raw = db.api_keys.create_key(
+        folder_id,
+        name,
+        scopes,
+        expires_at=now() + datetime.timedelta(days=days) if days > 0 else None,
+    )
+    typer.echo(f"Created API key {key.id} ({key.prefix}...)")
+    typer.echo(f"Scopes: {', '.join(key.scopes)}")
+    typer.echo(f"Expires: {key.expires_at or 'never'}")
+    typer.echo(f"Key (shown once): {raw}")
+
+
+@cli.command()
+def list_api_keys(folder_id: UUID):
+    """A folder's API keys, revoked ones included."""
+    db = next(get_db())
+    for key in db.api_keys.list_keys(folder_id):
+        state = (
+            f"REVOKED {key.revoked_at:%Y-%m-%d} ({key.revoked_reason or '-'})"
+            if key.revoked_at
+            else f"expires {key.expires_at:%Y-%m-%d}"
+            if key.expires_at
+            else "never expires"
+        )
+        used = f"{key.last_used_at:%Y-%m-%d %H:%M}" if key.last_used_at else "never"
+        typer.echo(f"{key.id}  {key.prefix}...  {key.name}  {state}")
+        typer.echo(f"    scopes: {', '.join(key.scopes)}  last used: {used}")
+
+
+@cli.command()
+def revoke_api_key(key_id: UUID, reason: str | None = None):
+    """Stop an API key working, at once and for good."""
+    db = next(get_db())
+    key = db.api_keys.revoke(key_id, reason)
+    typer.echo(f"Revoked {key.prefix}... ({key.name}) at {key.revoked_at}")
+
+
 if __name__ == "__main__":
     cli()

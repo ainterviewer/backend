@@ -1,4 +1,5 @@
 from .analysis import AnalysisRepository
+from .api_key import ApiKeyRepository
 from .assistance import AssistanceRepository
 from .auth import AuthRepository
 from .base import BaseRepository
@@ -18,6 +19,7 @@ from .webhook import WebhookRepository
 
 __all__ = [
     "AnalysisRepository",
+    "ApiKeyRepository",
     "AssistanceRepository",
     "AuthRepository",
     "BaseRepository",
