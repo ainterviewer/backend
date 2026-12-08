@@ -487,7 +487,9 @@ class ContentRooms:
                     # them, and a closed room leaves cycles (the YRoom and its
                     # awareness callbacks). Left to the collector, they can
                     # be freed on a worker thread, where pycrdt refuses and
-                    # leaks them. Rooms close rarely; collect here.
+                    # leaks them. Rooms close rarely; collect here. It walks
+                    # only what was made since startup, which the lifespan
+                    # freezes (`app/main.py`); otherwise ~0.5s on the loop.
                     gc.collect()
 
     async def flush(self, project_id: UUID) -> None:

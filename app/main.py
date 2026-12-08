@@ -1,6 +1,7 @@
 # TODO: Fully implement suggestions from this guide, both in creation of the
 # SDK and afterwards implement it in frontend
 # https://fastapi.tiangolo.com/advanced/generate-clients/#custom-generate-unique-id-function
+import gc
 import logging
 from contextlib import asynccontextmanager
 
@@ -68,6 +69,14 @@ async def lifespan(app: FastAPI):
     # No-op unless [services.webhooks] enabled; with no endpoints it only
     # polls an empty queue.
     await webhook_dispatcher.start()
+
+    # Leave what startup made -- modules, settings, the app -- out of every
+    # later collection. A full collection walks every object the collector
+    # tracks, ~800k of them here, which took half a second on the event loop
+    # each time a content room closed and collected its cycles (`rooms.py`).
+    # Collect once first, so startup's garbage is not kept for good.
+    gc.collect()
+    gc.freeze()
 
     yield
 
