@@ -66,6 +66,7 @@ dev = [
   "pre-commit>=4.2.0",
   "prek>=0.3.10",
   "psycopg2-binary>=2.9.10",
+  "pytest-xdist>=3.8.0",
   "pytest>=8.4.0",
   "ruff>=0.17.1",
   "ty>=0.0.90",
@@ -79,6 +80,12 @@ ainterviewer = { git = "https://github.com/ainterviewer/lib.git", tag = "v0.9.4"
 [tool.locust]
 locustfile = "scripts/locust_file.py"
 host = "http://localhost:8666"
+
+[tool.pytest]
+# Four workers take the suite from ~75s to ~35s; more barely help, since
+# each worker spends ~9s importing the app. Pass -n0 to run in one process,
+# which --pdb and -s need.
+addopts = ["-n", "4", "--dist", "worksteal"]
 
 [tool.djlint]
 profile = "jinja"

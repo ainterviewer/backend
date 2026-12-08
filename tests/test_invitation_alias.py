@@ -5,7 +5,6 @@ Runs against an in-memory SQLite database with email sending stubbed out.
 """
 
 import asyncio
-import uuid
 from datetime import timedelta
 
 import pytest
@@ -70,7 +69,16 @@ def test_link_falls_back_to_the_id(db):
 
 @pytest.mark.parametrize(
     "alias",
-    ["x", "has space", "-leading", str(uuid.uuid4()), uuid.uuid4().hex, "a" * 65],
+    # Fixed UUIDs, not uuid4(): parametrize values are test ids, and pytest-xdist
+    # refuses to run when its workers collect different ones.
+    [
+        "x",
+        "has space",
+        "-leading",
+        "f527feb6-3ef0-4d3a-8e25-6016a1d56cf6",
+        "25e027d1a2ac4d2ea95f1f5c49f97aeb",
+        "a" * 65,
+    ],
 )
 def test_alias_rejects_invalid_values(alias):
     with pytest.raises(ValidationError):
