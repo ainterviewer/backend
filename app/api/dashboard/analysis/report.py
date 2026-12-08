@@ -21,7 +21,7 @@ from uuid import UUID
 
 from fastapi import APIRouter, Depends, Query
 from pydantic import UUID4
-from sqlalchemy import and_, distinct, func, or_, select
+from sqlalchemy import and_, func, or_, select
 
 from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.conditions import Condition
@@ -716,7 +716,8 @@ def get_project_item_distributions(
     available_languages = [
         language
         for language in session.execute(
-            select(distinct(InterviewTable.language))
+            select(InterviewTable.language)
+            .distinct()
             .where(*interview_conditions)
             .order_by(InterviewTable.language)
         ).scalars()
