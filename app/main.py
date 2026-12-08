@@ -15,6 +15,7 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from . import __version__
 from .api import main as api
+from .api.partner import main as partner_api
 from .api.websockets import main as websockets
 from .db.crud import InterviewDataBase
 from .dependencies import engine
@@ -113,6 +114,8 @@ add_error_handlers(app)
 # Routers
 app.include_router(api.router)
 app.include_router(websockets.router)
+# The partner API, with its own OpenAPI document (app/api/partner/main.py).
+app.mount("/api/v1", partner_api.app)
 
 if __name__ == "__main__":
     uvicorn.run(

@@ -1154,6 +1154,39 @@ links. They stay `manual_test`, and their link params are not validated.
 - Quota-full (an experiment whose arms reached their `target`) is not covered:
   it happens at experiment entry, before any interview exists.
 
+### Webhooks and the partner API
+
+Partners (a survey panel, a customer's own system) hear about a folder's
+interviews by webhook and read them with an API key. Both are a contract
+with outsiders: their models (`app/schemas/partner.py`, `webhooks.py`) only
+ever gain fields, and `tests/snapshots/partner_openapi.json` makes any
+change to the partner API a deliberate diff. Behind the `partner_api`
+preview feature; until the dashboard manages them, keys and endpoints are
+made with `app.db.cli` (`create-api-key`, `create-webhook`, ...).
+
+- **Events come from one place.** `update_interview_status` is the only
+  writer of interview status, and it queues deliveries in the same
+  transaction (`WebhookRepository.enqueue`). A reconnect is `INACTIVE` then
+  `ACTIVE` again, so only the first `ACTIVE` is `interview.started`
+  (`started_at`); `interview.abandoned` comes from an idle sweep, not a
+  write. `change_active_to_inactive` must keep bypassing it, or every
+  restart reports every open interview.
+- **Payloads say when, the API says what.** A delivery carries no message
+  content, only the interview's metadata and links; the transcript needs a
+  key with `transcripts:read`, which `interviews:read` alone does not
+  grant. Keep both properties: they are what a DPA can promise.
+- **A key reads one folder.** `ApiKeyChecker` (`app/dependencies.py`) turns
+  a bearer key into an `ApiKeyContext`, and `PartnerRepository` is built
+  with its folder, which every query filters on; an interview elsewhere is
+  a 404 like one that does not exist. A new partner route reads through it,
+  and `test_no_route_reads_another_folders_interviews` runs over every
+  route. Partner routes live in their own app mounted at `/api/v1`
+  (`app/api/partner/main.py`), so they are not in the dashboard's schema.
+- **Sending** is a background task (`app/services/webhooks/dispatcher.py`):
+  atomic claims with a lease, HMAC signatures, backoff, auto-disable after
+  `auto_disable_after` failed deliveries, and an SSRF guard that resolves
+  the host and connects to the address it checked.
+
 ### Folder collaborators join by invite
 
 Adding someone to a folder never adds them directly. `POST

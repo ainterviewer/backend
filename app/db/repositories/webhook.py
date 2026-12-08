@@ -18,20 +18,20 @@ from sqlalchemy import delete, func, select, update
 from ainterviewer.types import InterviewEndReason, InterviewStatus
 from ainterviewer.utils import now
 
-from ...schemas.webhooks import WebhookInterviewData, WebhookLinks, WebhookPayload
+from ...schemas.partner import PartnerInterviewPublic
+from ...schemas.webhooks import WebhookLinks, WebhookPayload
 from ...settings import app_settings
 from ...types import CollaboratorRole, DeliveryStatus, InterviewType, WebhookEvent
 from ..tables import (
     CollaboratorTable,
     InterviewTable,
-    MessageTable,
-    ProjectContentVersionTable,
     ProjectTable,
     UserTable,
     WebhookDeliveryTable,
     WebhookEndpointTable,
 )
 from .base import BaseRepository
+from .partner import interview_select, partner_interview
 
 logger = logging.getLogger(__name__)
 
@@ -215,55 +215,17 @@ class WebhookRepository(BaseRepository):
             )
         return rows
 
-    def interview_data(self, interview_id: UUID) -> WebhookInterviewData:
+    def interview_data(self, interview_id: UUID) -> PartnerInterviewPublic:
         """The interview as a payload reports it, read as the session sees
         it: within `update_interview_status`, after its write."""
-        n_messages = (
-            select(func.count(MessageTable.id))
-            .where(MessageTable.interview_id == InterviewTable.id)
-            .scalar_subquery()
-        )
-        interview, folder_id, major, minor, patch, n = self.session.execute(
-            select(
-                InterviewTable,
-                ProjectTable.folder_id,
-                ProjectContentVersionTable.major,
-                ProjectContentVersionTable.minor,
-                ProjectContentVersionTable.patch,
-                n_messages,
-            )
-            .join(ProjectTable, ProjectTable.id == InterviewTable.project_id)
-            .outerjoin(
-                ProjectContentVersionTable,
-                ProjectContentVersionTable.id == InterviewTable.content_version_id,
-            )
+        row = self.session.execute(
+            interview_select()
             .where(InterviewTable.id == interview_id)
             # The status write that triggered this ran as a bulk UPDATE, which
             # leaves an InterviewTable already in the session stale.
             .execution_options(populate_existing=True)
         ).one()
-        return WebhookInterviewData(
-            interview_id=interview.id,
-            project_id=interview.project_id,
-            folder_id=folder_id,
-            type=interview.type,
-            status=interview.status,
-            end_reason=interview.end_reason,
-            language=interview.language,
-            content_version=(
-                f"{major}.{minor}.{patch}"
-                if None not in (major, minor, patch)
-                and interview.type == InterviewType.DISTRIBUTED
-                else None
-            ),
-            created_at=interview.created_at,
-            started_at=interview.started_at,
-            last_updated=interview.last_updated,
-            total_time_spent=interview.total_time_spent,
-            n_messages=n,
-            participant_id=interview.participant_id,
-            external_params=interview.external_params,
-        )
+        return partner_interview(row)
 
     def enqueue_test(self, endpoint_id: UUID) -> UUID:
         """Queue an `interview.completed` about an interview that does not
@@ -277,7 +239,7 @@ class WebhookRepository(BaseRepository):
             id=delivery_id,
             event=WebhookEvent.INTERVIEW_COMPLETED,
             created_at=created_at,
-            data=WebhookInterviewData(
+            data=PartnerInterviewPublic(
                 interview_id=TEST_INTERVIEW_ID,
                 project_id=TEST_PROJECT_ID,
                 folder_id=endpoint.folder_id,

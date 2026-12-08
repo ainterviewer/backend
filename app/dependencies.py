@@ -3,11 +3,12 @@ import logging
 import secrets
 import threading
 from collections.abc import Generator
+from dataclasses import dataclass
 from typing import Annotated, Literal
 from uuid import UUID
 
 from fastapi import Cookie, Depends, Header, HTTPException, Query, Response
-from fastapi.security import APIKeyCookie
+from fastapi.security import APIKeyCookie, HTTPAuthorizationCredentials, HTTPBearer
 from jose import JWTError
 from pydantic import UUID4, ValidationError
 from sqlalchemy import create_engine
@@ -22,8 +23,9 @@ from .db.crud import InterviewDataBase
 from .db.sqlite import register_sqlite
 from .db.utils import is_foreign_key_violation
 from .errors import AppError
+from .ratelimit import PARTNER_API
 from .settings import app_settings
-from .types import CollaboratorRole, ErrorCode, PreviewFeature, Scope
+from .types import ApiScope, CollaboratorRole, ErrorCode, PreviewFeature, Scope
 
 # from .websockets import WebSocketConnectionManager
 
@@ -279,6 +281,111 @@ def require_preview(feature: PreviewFeature):
         return token
 
     return check
+
+
+# ── Partner API keys ───────────────────────────────────────────────────────
+#
+# A machine's way in to `/api/v1`, parallel to the cookie checks above rather
+# than folded into them: making `_decode_token` or `ResourceRoleChecker`
+# accept a key would touch every dashboard route, and could open one never
+# meant for a machine.
+
+api_key_scheme = HTTPBearer(auto_error=False, description="A partner API key")
+
+#: When each key's `last_used_at` was last written, so a request is a write at
+#: most once a minute per key. Per process, like `_activity_recorded`.
+_key_used: dict[UUID, datetime.datetime] = {}
+_key_used_lock = threading.Lock()
+KEY_USED_EVERY = datetime.timedelta(minutes=1)
+
+
+@dataclass(frozen=True)
+class ApiKeyContext:
+    """The key a partner API request was made with. `folder_id` is all it
+    may read: pass it to `PartnerRepository`."""
+
+    key_id: UUID
+    folder_id: UUID
+    scopes: frozenset[ApiScope]
+    name: str
+    prefix: str
+    created_at: datetime.datetime
+    expires_at: datetime.datetime | None
+
+
+def _invalid_key() -> AppError:
+    # One answer for a missing, unknown, revoked or expired key, so a caller
+    # learns nothing about keys it does not hold.
+    return AppError(
+        "Missing or invalid API key.",
+        status=401,
+        code=ErrorCode.API_KEY_INVALID,
+        headers={"WWW-Authenticate": "Bearer"},
+    )
+
+
+def _note_key_used(db: InterviewDataBase, key_id: UUID) -> None:
+    timestamp = now()
+    with _key_used_lock:
+        last = _key_used.get(key_id)
+        if last is not None and timestamp - last < KEY_USED_EVERY:
+            return
+        _key_used[key_id] = timestamp
+    try:
+        db.api_keys.touch(key_id, timestamp)
+    except SQLAlchemyError:
+        # A missed sample of when a key was used must not cost the request.
+        db.session.rollback()
+        logger.exception("Could not record use of API key %s", key_id)
+
+
+class ApiKeyChecker:
+    """Authenticate a partner API request by its `Authorization: Bearer`
+    key, count it against the key's rate limit, and require `scopes`."""
+
+    def __init__(self, *scopes: ApiScope):
+        self.scopes = frozenset(scopes)
+
+    def __call__(
+        self,
+        credentials: HTTPAuthorizationCredentials | None = Depends(api_key_scheme),
+        db: InterviewDataBase = Depends(get_db),
+    ) -> ApiKeyContext:
+        if credentials is None:
+            raise _invalid_key()
+        key = db.api_keys.authenticate(credentials.credentials)
+        if key is None:
+            raise _invalid_key()
+        # Before the scope check, so a key hammering a route it may not use
+        # is slowed down like any other.
+        PARTNER_API.hit(str(key.id))
+        context = ApiKeyContext(
+            key_id=key.id,
+            folder_id=key.folder_id,
+            scopes=frozenset(key.scopes),
+            name=key.name,
+            prefix=key.prefix,
+            created_at=key.created_at,
+            expires_at=key.expires_at,
+        )
+        if missing := sorted(self.scopes - context.scopes):
+            raise AppError(
+                f"This API key lacks the {', '.join(missing)} scope.",
+                status=403,
+                code=ErrorCode.API_KEY_SCOPE,
+                missing=missing,
+            )
+        _note_key_used(db, key.id)
+        return context
+
+
+AnyApiKey = Annotated[ApiKeyContext, Depends(ApiKeyChecker())]
+InterviewsReadKey = Annotated[
+    ApiKeyContext, Depends(ApiKeyChecker(ApiScope.INTERVIEWS_READ))
+]
+TranscriptsReadKey = Annotated[
+    ApiKeyContext, Depends(ApiKeyChecker(ApiScope.TRANSCRIPTS_READ))
+]
 
 
 DBSession = Annotated[InterviewDataBase, Depends(get_db)]

@@ -1,0 +1,968 @@
+{
+  "components": {
+    "schemas": {
+      "ApiError": {
+        "description": "The body of every error response but FastAPI's 422, whose `detail` is\na list of validation errors (`HTTPValidationError`).\n\n`detail` is a sentence to show; `code` says what went wrong for a client\nthat handles it, and is null for errors no client tells apart. Raised as\n`app.errors.AppError` and answered by `app.errors.add_error_handlers`.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "ApiError",
+        "type": "object"
+      },
+      "ApiKeyScopeError": {
+        "description": "403 `api_key_scope`: the key is valid but lacks `missing`.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "missing": {
+            "items": {
+              "$ref": "#/components/schemas/ApiScope"
+            },
+            "title": "Missing",
+            "type": "array"
+          }
+        },
+        "required": [
+          "detail",
+          "code",
+          "missing"
+        ],
+        "title": "ApiKeyScopeError",
+        "type": "object"
+      },
+      "ApiScope": {
+        "description": "What a partner API key may read. The values are what partners see\nand ask for: add new ones, never rename one.\n\n`interviews:read` and `transcripts:read` are split so that a partner who\nonly needs to know who finished gets a key that cannot read what anyone\nsaid.",
+        "enum": [
+          "interviews:read",
+          "transcripts:read"
+        ],
+        "title": "ApiScope",
+        "type": "string"
+      },
+      "ErrorCode": {
+        "description": "What went wrong, for a client to branch on: the `code` of an\n`ApiError` body. `detail` is the sentence to show; this is what to test.\n\nOnly errors a client handles differently carry one. Values are part of\nthe API -- the frontend matches on them -- so rename none without it.",
+        "enum": [
+          "internal",
+          "model_unavailable",
+          "rate_limited",
+          "not_published",
+          "cannot_publish",
+          "not_distributable",
+          "stale_revision",
+          "revision_required",
+          "project_language",
+          "section_not_found",
+          "invalid_link_params",
+          "test_share_invalid",
+          "invalid_codebook",
+          "invalid_coding",
+          "invalid_comment_thread",
+          "invalid_keyword_query",
+          "alias_taken",
+          "email_taken",
+          "email_not_verified",
+          "account_expired",
+          "email_send_failed",
+          "email_link_invalid",
+          "invite_required",
+          "invite_invalid",
+          "invite_expired",
+          "already_collaborator",
+          "role_above_own",
+          "last_admin",
+          "preview_features_required",
+          "demo_restricted",
+          "api_key_invalid",
+          "api_key_scope"
+        ],
+        "title": "ErrorCode",
+        "type": "string"
+      },
+      "HTTPValidationError": {
+        "properties": {
+          "detail": {
+            "items": {
+              "$ref": "#/components/schemas/ValidationError"
+            },
+            "title": "Detail",
+            "type": "array"
+          }
+        },
+        "title": "HTTPValidationError",
+        "type": "object"
+      },
+      "InterviewEndReason": {
+        "description": "Why a completed interview ended.\n\nEvery ending sets `InterviewStatus.COMPLETED`; this is what tells them\napart, e.g. so a panel can be told a respondent finished rather than was\nscreened out.",
+        "enum": [
+          "finished",
+          "condition",
+          "security"
+        ],
+        "title": "InterviewEndReason",
+        "type": "string"
+      },
+      "InterviewStatus": {
+        "enum": [
+          "active",
+          "inactive",
+          "completed"
+        ],
+        "title": "InterviewStatus",
+        "type": "string"
+      },
+      "InterviewType": {
+        "enum": [
+          "manual_test",
+          "synthetic_test",
+          "distributed"
+        ],
+        "title": "InterviewType",
+        "type": "string"
+      },
+      "LanguageCode": {
+        "maxLength": 2,
+        "minLength": 2,
+        "type": "string"
+      },
+      "PaginatedResponse_PartnerInterviewPublic_": {
+        "properties": {
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerInterviewPublic"
+            },
+            "title": "Items",
+            "type": "array"
+          },
+          "total": {
+            "title": "Total",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "total",
+          "items"
+        ],
+        "title": "PaginatedResponse[PartnerInterviewPublic]",
+        "type": "object"
+      },
+      "PartnerInterviewPublic": {
+        "description": "An interview, without anything that was said in it: what\n`GET /interviews/{id}` returns and what a webhook's `data` holds.",
+        "properties": {
+          "content_version": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Content Version"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "end_reason": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/InterviewEndReason"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "external_params": {
+            "anyOf": [
+              {
+                "additionalProperties": true,
+                "type": "object"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "External Params"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "interview_id": {
+            "format": "uuid",
+            "title": "Interview Id",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/LanguageCode"
+          },
+          "last_updated": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Last Updated"
+          },
+          "n_messages": {
+            "title": "N Messages",
+            "type": "integer"
+          },
+          "participant_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Participant Id"
+          },
+          "project_id": {
+            "format": "uuid",
+            "title": "Project Id",
+            "type": "string"
+          },
+          "started_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Started At"
+          },
+          "status": {
+            "$ref": "#/components/schemas/InterviewStatus"
+          },
+          "total_time_spent": {
+            "title": "Total Time Spent",
+            "type": "integer"
+          },
+          "type": {
+            "$ref": "#/components/schemas/InterviewType"
+          }
+        },
+        "required": [
+          "interview_id",
+          "project_id",
+          "folder_id",
+          "type",
+          "status",
+          "end_reason",
+          "language",
+          "content_version",
+          "created_at",
+          "started_at",
+          "last_updated",
+          "total_time_spent",
+          "n_messages",
+          "participant_id",
+          "external_params"
+        ],
+        "title": "PartnerInterviewPublic",
+        "type": "object"
+      },
+      "PartnerKeyPublic": {
+        "description": "The key a request was made with: `GET /me`.",
+        "properties": {
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "expires_at": {
+            "anyOf": [
+              {
+                "format": "date-time",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Expires At"
+          },
+          "folder_id": {
+            "format": "uuid",
+            "title": "Folder Id",
+            "type": "string"
+          },
+          "id": {
+            "format": "uuid",
+            "title": "Id",
+            "type": "string"
+          },
+          "name": {
+            "title": "Name",
+            "type": "string"
+          },
+          "prefix": {
+            "title": "Prefix",
+            "type": "string"
+          },
+          "scopes": {
+            "items": {
+              "$ref": "#/components/schemas/ApiScope"
+            },
+            "title": "Scopes",
+            "type": "array"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "prefix",
+          "folder_id",
+          "scopes",
+          "created_at",
+          "expires_at"
+        ],
+        "title": "PartnerKeyPublic",
+        "type": "object"
+      },
+      "PartnerSurveyAnswer": {
+        "description": "The survey item a respondent's turn answers.",
+        "properties": {
+          "chosen": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Chosen",
+            "type": "array"
+          },
+          "item_type": {
+            "title": "Item Type",
+            "type": "string"
+          },
+          "options": {
+            "items": {
+              "type": "string"
+            },
+            "title": "Options",
+            "type": "array"
+          }
+        },
+        "required": [
+          "item_type"
+        ],
+        "title": "PartnerSurveyAnswer",
+        "type": "object"
+      },
+      "PartnerTranscriptPublic": {
+        "properties": {
+          "interview_id": {
+            "format": "uuid",
+            "title": "Interview Id",
+            "type": "string"
+          },
+          "language": {
+            "$ref": "#/components/schemas/LanguageCode"
+          },
+          "turns": {
+            "items": {
+              "$ref": "#/components/schemas/PartnerTurn"
+            },
+            "title": "Turns",
+            "type": "array"
+          }
+        },
+        "required": [
+          "interview_id",
+          "language",
+          "turns"
+        ],
+        "title": "PartnerTranscriptPublic",
+        "type": "object"
+      },
+      "PartnerTurn": {
+        "description": "One message of an interview, as the respondent saw it.",
+        "properties": {
+          "content": {
+            "title": "Content",
+            "type": "string"
+          },
+          "created_at": {
+            "format": "date-time",
+            "title": "Created At",
+            "type": "string"
+          },
+          "question": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question"
+          },
+          "question_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Question Id"
+          },
+          "role": {
+            "enum": [
+              "interviewer",
+              "respondent"
+            ],
+            "title": "Role",
+            "type": "string"
+          },
+          "section_id": {
+            "anyOf": [
+              {
+                "format": "uuid",
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Section Id"
+          },
+          "skipped": {
+            "default": false,
+            "title": "Skipped",
+            "type": "boolean"
+          },
+          "survey": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PartnerSurveyAnswer"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "role",
+          "content",
+          "created_at",
+          "section_id",
+          "question_id",
+          "question"
+        ],
+        "title": "PartnerTurn",
+        "type": "object"
+      },
+      "RateLimitedError": {
+        "description": "429 `rate_limited`: `retry_after` seconds until the next request is\nallowed, the same as the `Retry-After` header.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ErrorCode"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "retry_after": {
+            "title": "Retry After",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detail",
+          "code",
+          "retry_after"
+        ],
+        "title": "RateLimitedError",
+        "type": "object"
+      },
+      "ValidationError": {
+        "properties": {
+          "ctx": {
+            "title": "Context",
+            "type": "object"
+          },
+          "input": {
+            "title": "Input"
+          },
+          "loc": {
+            "items": {
+              "anyOf": [
+                {
+                  "type": "string"
+                },
+                {
+                  "type": "integer"
+                }
+              ]
+            },
+            "title": "Location",
+            "type": "array"
+          },
+          "msg": {
+            "title": "Message",
+            "type": "string"
+          },
+          "type": {
+            "title": "Error Type",
+            "type": "string"
+          }
+        },
+        "required": [
+          "loc",
+          "msg",
+          "type"
+        ],
+        "title": "ValidationError",
+        "type": "object"
+      }
+    },
+    "securitySchemes": {
+      "HTTPBearer": {
+        "description": "A partner API key",
+        "scheme": "bearer",
+        "type": "http"
+      }
+    }
+  },
+  "info": {
+    "description": "Read a folder's interviews with an API key: `Authorization: Bearer aik_...`.",
+    "title": "AInterviewer Partner API",
+    "version": "1"
+  },
+  "openapi": "3.1.0",
+  "paths": {
+    "/interviews": {
+      "get": {
+        "description": "The folder's interviews, by when they last changed, oldest first.\n\nDistributed interviews unless `type` says otherwise. To catch up on\nwebhooks missed during an outage, pass the time of the last event\nreceived as `updated_since`.",
+        "operationId": "list_interviews_interviews_get",
+        "parameters": [
+          {
+            "in": "query",
+            "name": "project_id",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "uuid",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Project Id"
+            }
+          },
+          {
+            "in": "query",
+            "name": "status",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "$ref": "#/components/schemas/InterviewStatus"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Status"
+            }
+          },
+          {
+            "in": "query",
+            "name": "type",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/InterviewType",
+              "default": "distributed"
+            }
+          },
+          {
+            "in": "query",
+            "name": "updated_since",
+            "required": false,
+            "schema": {
+              "anyOf": [
+                {
+                  "format": "date-time",
+                  "type": "string"
+                },
+                {
+                  "type": "null"
+                }
+              ],
+              "title": "Updated Since"
+            }
+          },
+          {
+            "in": "query",
+            "name": "offset",
+            "required": false,
+            "schema": {
+              "default": 0,
+              "minimum": 0,
+              "title": "Offset",
+              "type": "integer"
+            }
+          },
+          {
+            "in": "query",
+            "name": "limit",
+            "required": false,
+            "schema": {
+              "default": 20,
+              "maximum": 100,
+              "minimum": 1,
+              "title": "Limit",
+              "type": "integer"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PaginatedResponse_PartnerInterviewPublic_"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Missing or invalid API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyScopeError"
+                }
+              }
+            },
+            "description": "Missing scope"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "List Interviews",
+        "tags": [
+          "interviews"
+        ]
+      }
+    },
+    "/interviews/{interview_id}": {
+      "get": {
+        "operationId": "get_interview_interviews__interview_id__get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Interview Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerInterviewPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Missing or invalid API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyScopeError"
+                }
+              }
+            },
+            "description": "Missing scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No such interview in the key's folder"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Interview",
+        "tags": [
+          "interviews"
+        ]
+      }
+    },
+    "/interviews/{interview_id}/transcript": {
+      "get": {
+        "description": "What was said, turn by turn. Needs `transcripts:read`.",
+        "operationId": "get_transcript_interviews__interview_id__transcript_get",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "interview_id",
+            "required": true,
+            "schema": {
+              "format": "uuid",
+              "title": "Interview Id",
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerTranscriptPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Missing or invalid API key"
+          },
+          "403": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiKeyScopeError"
+                }
+              }
+            },
+            "description": "Missing scope"
+          },
+          "404": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "No such interview in the key's folder"
+          },
+          "422": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/HTTPValidationError"
+                }
+              }
+            },
+            "description": "Validation Error"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Transcript",
+        "tags": [
+          "interviews"
+        ]
+      }
+    },
+    "/me": {
+      "get": {
+        "description": "The key this request was made with: its folder, scopes and expiry.\nNeeds no scope, so it is the call to check a key with.",
+        "operationId": "get_key_me_get",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PartnerKeyPublic"
+                }
+              }
+            },
+            "description": "Successful Response"
+          },
+          "401": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApiError"
+                }
+              }
+            },
+            "description": "Missing or invalid API key"
+          },
+          "429": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RateLimitedError"
+                }
+              }
+            },
+            "description": "Too Many Requests"
+          }
+        },
+        "security": [
+          {
+            "HTTPBearer": []
+          }
+        ],
+        "summary": "Get Key",
+        "tags": [
+          "keys"
+        ]
+      }
+    }
+  },
+  "servers": [
+    {
+      "url": "/api/v1"
+    }
+  ]
+}
