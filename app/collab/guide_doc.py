@@ -61,7 +61,7 @@ _GUIDE_TEXTS = ("framing", "introduction", "outro", "alt_outro")
 _SECTION_TEXTS = ("description",)
 _QUESTION_TEXTS = ("main_question", "description")
 _QUESTION_TEXT_LISTS = ("probes",)
-_SURVEY_TEXTS = ("min_label", "max_label")
+_SURVEY_TEXTS = ("min_label", "max_label", "other_label")
 #: A survey item's lists of things with ids: a choice's options, a grid's rows.
 _SURVEY_KEYED = ("options", "rows")
 _IMAGE_TEXTS = ("primer", "description", "alt")

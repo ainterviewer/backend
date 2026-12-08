@@ -168,7 +168,8 @@ def _question_label(message: MessagePublic) -> str | None:
 def _survey_answer(item: Any, answer: str) -> SurveyAnswer:
     """Mark the chosen options, the way the platform's read-only item does.
     `answer` is the answer as stored; a choice that is none of the options
-    is what the participant wrote under "Other"."""
+    is what the participant wrote under "Other", or the item's own name
+    for it."""
     kind = SURVEY_LABELS.get(item.type, str(item.type))
     described = clean(item.describe_answer(answer))
     if isinstance(item, LikertGridItem):
@@ -195,7 +196,8 @@ def _survey_answer(item: Any, answer: str) -> SurveyAnswer:
 
     chosen = item.chosen_options(answer)
     marked = [(option, option in chosen) for option in options]
-    marked += [(f"Other: {value}", True) for value in chosen if value not in options]
+    other = getattr(item, "other_label", None) or "Other"
+    marked += [(f"{other}: {value}", True) for value in chosen if value not in options]
     return SurveyAnswer(kind=kind, options=marked, answer=described)
 
 

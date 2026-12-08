@@ -12,7 +12,7 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import InterviewGuide
-from ainterviewer.interview_guides.survey_items import CheckboxItem
+from ainterviewer.interview_guides.survey_items import CheckboxItem, RadioItem
 from ainterviewer.types import InterviewStatus, MessageRole
 from app.db.crud import InterviewDataBase
 from app.db.tables import (
@@ -285,4 +285,12 @@ def test_options_are_recognised_as_the_library_splits_them():
         ("Email", True),
         ("Chat, voice", True),
         ("Other: red, green", True),
+    ]
+
+
+def test_other_is_written_under_the_items_own_name():
+    item = RadioItem(options=["Email"], with_other=True, other_label="Something else")
+    assert _survey_answer(item, "Whiteboard").options == [
+        ("Email", False),
+        ("Something else: Whiteboard", True),
     ]

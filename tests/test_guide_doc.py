@@ -46,7 +46,11 @@ _ids = {k: uuid4() for k in ("radio", "gated", "slider", "s1", "s2", "condition"
 def _rendered(language: str, never: str) -> InterviewGuide:
     radio = Question(
         main_question=f"{language} how often?",
-        survey_item=RadioItem(options=[f"{language} often", never]),
+        survey_item=RadioItem(
+            options=[f"{language} often", never],
+            with_other=True,
+            other_label=f"{language} other",
+        ),
         id=_ids["radio"],
     )
     gated = Question(
@@ -131,6 +135,15 @@ def test_a_guide_survives_the_round_trip_exactly():
 
     assert _dump(read_guide(doc)) == _dump(guide)
     assert doc_id(doc) is not None
+
+
+def test_the_name_for_other_is_text_in_each_language():
+    doc = new_doc(_guide())
+
+    *_, questions = roots(doc)
+    other_label = questions[str(_ids["radio"])]["survey_item"]["other_label"]
+    assert isinstance(other_label["DA"], Text)
+    assert str(other_label["DA"]) == "DA other"
 
 
 def test_numbers_come_back_as_they_went_in():
