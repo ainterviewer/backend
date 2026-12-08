@@ -4,6 +4,26 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.1] - 2026-12-08
+
+### Performance
+
+- (collab) Stop a closing editor room from pausing interviews
+
+### Internal
+
+- Freeze what collection imported
+- Hash passwords at bcrypt's minimum cost
+- Run the suite on four workers with pytest-xdist
+- Import sklearn and WeasyPrint where they are used
+- (interviews) Read an interview without its transcript, not noload
+- (report) Ask for distinct languages with select().distinct()
+- Give each account its own client, not per-request cookies
+- Copy each test's schema from one built per process
+- Stop pytest offering to collect the app's Test* classes
+- (collab) Leave a closed room to the garbage collector
+- (deps) Bump ainterviewer to v0.9.5
+
 ## [0.11.0] - 2026-12-08
 
 ### Features
