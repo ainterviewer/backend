@@ -20,7 +20,7 @@ from ainterviewer.types import InterviewEndReason, InterviewStatus, LanguageCode
 
 from ..types import ApiScope, InterviewType
 from ..utils import as_aware
-from .common import ApiError, Schema
+from .common import Schema
 
 
 def _utc(value: datetime.datetime) -> datetime.datetime:
@@ -130,7 +130,31 @@ class PartnerTranscriptPublic(Schema):
     turns: list[PartnerTurn]
 
 
-class ApiKeyScopeError(ApiError):
+#: The `ErrorCode`s the partner API answers. Not `ErrorCode` itself, which
+#: grows with the dashboard: that would change the partner contract every
+#: time the dashboard needs a new code.
+PartnerErrorCode = Literal[
+    "api_key_invalid", "api_key_scope", "rate_limited", "internal"
+]
+
+
+class PartnerError(Schema):
+    """Every error the partner API answers but FastAPI's 422. `detail` is a
+    sentence for people; `code` is what to branch on, null for errors no
+    client needs to tell apart (a 404)."""
+
+    detail: str
+    code: PartnerErrorCode | None
+
+
+class PartnerRateLimitedError(PartnerError):
+    """429 `rate_limited`: `retry_after` seconds until the key may make
+    another request, the same as the `Retry-After` header."""
+
+    retry_after: int
+
+
+class ApiKeyScopeError(PartnerError):
     """403 `api_key_scope`: the key is valid but lacks `missing`."""
 
     missing: list[ApiScope]

@@ -7,6 +7,7 @@ import json
 import os
 import uuid
 from pathlib import Path
+from typing import get_args
 
 import pytest
 from fastapi.testclient import TestClient
@@ -34,8 +35,9 @@ from app.db.tables import (
 from app.dependencies import get_db
 from app.main import app
 from app.ratelimit import MemoryRateLimiter
+from app.schemas.partner import PartnerErrorCode
 from app.settings import app_settings
-from app.types import ApiScope, InterviewType
+from app.types import ApiScope, ErrorCode, InterviewType
 
 ALL_SCOPES = list(ApiScope)
 SNAPSHOT = Path(__file__).parent / "snapshots" / "partner_openapi.json"
@@ -523,6 +525,10 @@ def test_the_partner_openapi_document_changes_only_deliberately():
     if os.environ.get("UPDATE_SNAPSHOTS"):
         SNAPSHOT.write_text(json.dumps(document, indent=2, sort_keys=True) + "\n")
     assert document == json.loads(SNAPSHOT.read_text())
+
+
+def test_partner_error_codes_are_error_codes():
+    assert set(get_args(PartnerErrorCode)) <= {code.value for code in ErrorCode}
 
 
 def test_the_dashboard_schema_has_no_partner_routes():

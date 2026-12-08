@@ -1,43 +1,25 @@
 {
   "components": {
     "schemas": {
-      "ApiError": {
-        "description": "The body of every error response but FastAPI's 422, whose `detail` is\na list of validation errors (`HTTPValidationError`).\n\n`detail` is a sentence to show; `code` says what went wrong for a client\nthat handles it, and is null for errors no client tells apart. Raised as\n`app.errors.AppError` and answered by `app.errors.add_error_handlers`.",
-        "properties": {
-          "code": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ErrorCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          }
-        },
-        "required": [
-          "detail",
-          "code"
-        ],
-        "title": "ApiError",
-        "type": "object"
-      },
       "ApiKeyScopeError": {
         "description": "403 `api_key_scope`: the key is valid but lacks `missing`.",
         "properties": {
           "code": {
             "anyOf": [
               {
-                "$ref": "#/components/schemas/ErrorCode"
+                "enum": [
+                  "api_key_invalid",
+                  "api_key_scope",
+                  "rate_limited",
+                  "internal"
+                ],
+                "type": "string"
               },
               {
                 "type": "null"
               }
-            ]
+            ],
+            "title": "Code"
           },
           "detail": {
             "title": "Detail",
@@ -66,45 +48,6 @@
           "transcripts:read"
         ],
         "title": "ApiScope",
-        "type": "string"
-      },
-      "ErrorCode": {
-        "description": "What went wrong, for a client to branch on: the `code` of an\n`ApiError` body. `detail` is the sentence to show; this is what to test.\n\nOnly errors a client handles differently carry one. Values are part of\nthe API -- the frontend matches on them -- so rename none without it.",
-        "enum": [
-          "internal",
-          "model_unavailable",
-          "rate_limited",
-          "not_published",
-          "cannot_publish",
-          "not_distributable",
-          "stale_revision",
-          "revision_required",
-          "project_language",
-          "section_not_found",
-          "invalid_link_params",
-          "test_share_invalid",
-          "invalid_codebook",
-          "invalid_coding",
-          "invalid_comment_thread",
-          "invalid_keyword_query",
-          "alias_taken",
-          "email_taken",
-          "email_not_verified",
-          "account_expired",
-          "email_send_failed",
-          "email_link_invalid",
-          "invite_required",
-          "invite_invalid",
-          "invite_expired",
-          "already_collaborator",
-          "role_above_own",
-          "last_admin",
-          "preview_features_required",
-          "demo_restricted",
-          "api_key_invalid",
-          "api_key_scope"
-        ],
-        "title": "ErrorCode",
         "type": "string"
       },
       "HTTPValidationError": {
@@ -172,6 +115,38 @@
           "items"
         ],
         "title": "PaginatedResponse[PartnerInterviewPublic]",
+        "type": "object"
+      },
+      "PartnerError": {
+        "description": "Every error the partner API answers but FastAPI's 422. `detail` is a\nsentence for people; `code` is what to branch on, null for errors no\nclient needs to tell apart (a 404).",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "api_key_invalid",
+                  "api_key_scope",
+                  "rate_limited",
+                  "internal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          }
+        },
+        "required": [
+          "detail",
+          "code"
+        ],
+        "title": "PartnerError",
         "type": "object"
       },
       "PartnerInterviewPublic": {
@@ -362,6 +337,43 @@
         "title": "PartnerKeyPublic",
         "type": "object"
       },
+      "PartnerRateLimitedError": {
+        "description": "429 `rate_limited`: `retry_after` seconds until the key may make\nanother request, the same as the `Retry-After` header.",
+        "properties": {
+          "code": {
+            "anyOf": [
+              {
+                "enum": [
+                  "api_key_invalid",
+                  "api_key_scope",
+                  "rate_limited",
+                  "internal"
+                ],
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "title": "Code"
+          },
+          "detail": {
+            "title": "Detail",
+            "type": "string"
+          },
+          "retry_after": {
+            "title": "Retry After",
+            "type": "integer"
+          }
+        },
+        "required": [
+          "detail",
+          "code",
+          "retry_after"
+        ],
+        "title": "PartnerRateLimitedError",
+        "type": "object"
+      },
       "PartnerSurveyAnswer": {
         "description": "The survey item a respondent's turn answers.",
         "properties": {
@@ -496,36 +508,6 @@
           "question"
         ],
         "title": "PartnerTurn",
-        "type": "object"
-      },
-      "RateLimitedError": {
-        "description": "429 `rate_limited`: `retry_after` seconds until the next request is\nallowed, the same as the `Retry-After` header.",
-        "properties": {
-          "code": {
-            "anyOf": [
-              {
-                "$ref": "#/components/schemas/ErrorCode"
-              },
-              {
-                "type": "null"
-              }
-            ]
-          },
-          "detail": {
-            "title": "Detail",
-            "type": "string"
-          },
-          "retry_after": {
-            "title": "Retry After",
-            "type": "integer"
-          }
-        },
-        "required": [
-          "detail",
-          "code",
-          "retry_after"
-        ],
-        "title": "RateLimitedError",
         "type": "object"
       },
       "ValidationError": {
@@ -687,7 +669,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -717,7 +699,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RateLimitedError"
+                  "$ref": "#/components/schemas/PartnerRateLimitedError"
                 }
               }
             },
@@ -765,7 +747,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -785,7 +767,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -805,7 +787,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RateLimitedError"
+                  "$ref": "#/components/schemas/PartnerRateLimitedError"
                 }
               }
             },
@@ -854,7 +836,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -874,7 +856,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -894,7 +876,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RateLimitedError"
+                  "$ref": "#/components/schemas/PartnerRateLimitedError"
                 }
               }
             },
@@ -931,7 +913,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiError"
+                  "$ref": "#/components/schemas/PartnerError"
                 }
               }
             },
@@ -941,7 +923,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/RateLimitedError"
+                  "$ref": "#/components/schemas/PartnerRateLimitedError"
                 }
               }
             },

@@ -5,9 +5,10 @@ from fastapi import APIRouter, HTTPException, Query
 
 from ...db.repositories.partner import PartnerRepository
 from ...dependencies import DBSession, InterviewsReadKey, TranscriptsReadKey
-from ...schemas.common import ApiError, OffsetParams, PaginatedResponse
+from ...schemas.common import OffsetParams, PaginatedResponse
 from ...schemas.partner import (
     ApiKeyScopeError,
+    PartnerError,
     PartnerInterviewParams,
     PartnerInterviewPublic,
     PartnerTranscriptPublic,
@@ -21,7 +22,7 @@ router = APIRouter(
 )
 
 NOT_FOUND: dict[int | str, dict[str, Any]] = {
-    404: {"model": ApiError, "description": "No such interview in the key's folder"}
+    404: {"model": PartnerError, "description": "No such interview in the key's folder"}
 }
 
 

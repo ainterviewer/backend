@@ -15,14 +15,13 @@ from typing import Any
 from fastapi import FastAPI
 
 from ...errors import add_error_handlers
-from ...schemas.common import ApiError
-from ..errors import RATE_LIMITED
+from ...schemas.partner import PartnerError, PartnerRateLimitedError
 from . import interviews, keys
 
 #: What every route can answer, beside its own errors and FastAPI's 422.
 RESPONSES: dict[int | str, dict[str, Any]] = {
-    401: {"model": ApiError, "description": "Missing or invalid API key"},
-    **RATE_LIMITED,
+    401: {"model": PartnerError, "description": "Missing or invalid API key"},
+    429: {"model": PartnerRateLimitedError, "description": "Too Many Requests"},
 }
 
 app = FastAPI(
