@@ -133,6 +133,9 @@ class ProjectLanguage(LanguageDict):
 
 
 class ProjectPublic(ProjectBase):
+    #: The folder it is in: where its collaborators, API keys and webhooks
+    #: are managed.
+    folder_id: UUID4
     n_interviews: int | None = None
     available_languages: list[ProjectLanguage] | None = None
     owner: UserPublic
