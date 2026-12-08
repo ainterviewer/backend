@@ -122,6 +122,13 @@ class StaleRevisionError(ApiError):
     part: ContentPart | None
 
 
+class RateLimitedError(ApiError):
+    """429 `rate_limited`: `retry_after` seconds until the next request is
+    allowed, the same as the `Retry-After` header."""
+
+    retry_after: int
+
+
 class CannotPublishError(ApiError):
     """409 `cannot_publish`: the paths each offered language still lacks, and
     what uses a model or speech for test interviews only (agent name, or

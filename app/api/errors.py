@@ -13,6 +13,7 @@ from ..schemas.common import (
     ApiError,
     CannotPublishError,
     InvalidKeywordQueryError,
+    RateLimitedError,
     StaleRevisionError,
 )
 
@@ -29,4 +30,9 @@ CANNOT_PUBLISH: dict[int | str, dict[str, Any]] = {
 #: A keyword filter that does not parse or names no code (`KeywordQueryError`).
 INVALID_KEYWORD_QUERY: dict[int | str, dict[str, Any]] = {
     400: {"model": InvalidKeywordQueryError | ApiError, "description": "Bad Request"}
+}
+
+#: A caller past a rate limit (`RateLimitExceeded`, app/ratelimit.py).
+RATE_LIMITED: dict[int | str, dict[str, Any]] = {
+    429: {"model": RateLimitedError, "description": "Too Many Requests"}
 }

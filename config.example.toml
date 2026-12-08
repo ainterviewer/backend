@@ -36,6 +36,12 @@ db_path = "storage"
 [storage]
 base_path = "storage/"
 
+# Limits the backend applies itself, per API key or account; nginx limits per
+# IP in front of it. Rates are "N/second|minute|hour|day" or "N per 15 minutes".
+# [rate_limit]
+# enabled = true
+# partner_api = "60/minute"
+
 # Spoken interviews; both use OpenAI and need OPENAI_API_KEY.
 # [services.speech]
 # stt_model = "gpt-realtime-whisper"

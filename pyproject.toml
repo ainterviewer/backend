@@ -42,6 +42,7 @@ dependencies = [
   "weasyprint>=70.0",
   "websockets>=16.0",
   "xlsxwriter>=3.2.3",
+  "limits>=5",
 ]
 
 [project.optional-dependencies]

@@ -339,6 +339,24 @@
       "title": "InferenceSettings",
       "type": "object"
     },
+    "RateLimitSettings": {
+      "additionalProperties": false,
+      "description": "The limits the backend applies itself (`app/ratelimit.py`), on what\nnginx cannot see: an API key, an account, an email address. One field per\nlimit, so a misspelt name stops startup instead of being ignored.",
+      "properties": {
+        "enabled": {
+          "default": true,
+          "title": "Enabled",
+          "type": "boolean"
+        },
+        "partner_api": {
+          "default": "60/minute",
+          "title": "Partner Api",
+          "type": "string"
+        }
+      },
+      "title": "RateLimitSettings",
+      "type": "object"
+    },
     "ServiceSettings": {
       "additionalProperties": false,
       "description": "Different extra services required to run the app",
@@ -926,6 +944,13 @@
         "db_name": "ainterviewer",
         "database_file": "db.sqlite",
         "connection_string": "sqlite:///storage/db.sqlite"
+      }
+    },
+    "rate_limit": {
+      "$ref": "#/$defs/RateLimitSettings",
+      "default": {
+        "enabled": true,
+        "partner_api": "60/minute"
       }
     },
     "services": {

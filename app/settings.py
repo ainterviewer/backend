@@ -2,9 +2,11 @@ from __future__ import annotations
 
 import os
 import warnings
-from typing import Any, ClassVar, Literal
+from typing import Annotated, Any, ClassVar, Literal
 
+import limits
 from pydantic import (
+    AfterValidator,
     Field,
     SecretStr,
     computed_field,
@@ -415,6 +417,26 @@ class WebhookSettings(ConfigSection):
     allow_private_urls: bool = False
 
 
+def _rate(value: str) -> str:
+    limits.parse(value)  # ValueError on anything it cannot read
+    return value
+
+
+#: A rate in the `limits` notation: "60/minute", "5 per 15 minutes".
+Rate = Annotated[str, AfterValidator(_rate)]
+
+
+class RateLimitSettings(ConfigSection):
+    """The limits the backend applies itself (`app/ratelimit.py`), on what
+    nginx cannot see: an API key, an account, an email address. One field per
+    limit, so a misspelt name stops startup instead of being ignored."""
+
+    #: Off switch for every limit below (`RATE_LIMIT__ENABLED=false`).
+    enabled: bool = True
+    #: Requests per API key to the partner API (`/api/v1`).
+    partner_api: Rate = "60/minute"
+
+
 class ServiceSettings(BaseSettings):
     """Different extra services required to run the app"""
 
@@ -465,6 +487,7 @@ class Settings(ConfigSettings):
 
     app: AppSettings = AppSettings()
     database: DatabaseSettings = DatabaseSettings()
+    rate_limit: RateLimitSettings = RateLimitSettings()
     # `default_factory`, not `ServiceSettings()`: the eager form is built at
     # class-definition time and reads `APP_SERVICE__*` on its own, so a partial
     # environment -- a .env carrying only the email passwords, with the rest of

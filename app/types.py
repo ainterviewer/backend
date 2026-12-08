@@ -639,6 +639,9 @@ class ErrorCode(StrEnum):
     # or not available at all. With `Retry-After` when it is worth trying
     # again (`ModelUnavailable`, raised by the library's `chat`).
     MODEL_UNAVAILABLE = "model_unavailable"
+    # Too many requests from one caller; `retry_after` and `Retry-After` say
+    # when to try again (`app/ratelimit.py`).
+    RATE_LIMITED = "rate_limited"
     # Content and publishing
     NOT_PUBLISHED = "not_published"
     CANNOT_PUBLISH = "cannot_publish"

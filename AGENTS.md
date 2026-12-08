@@ -1037,6 +1037,19 @@ else; a check a route makes itself is a 400.
 - `code` values are API: the frontend matches on them. Add one when a client
   needs it, rename none without the frontend.
 
+### Rate limits
+
+nginx limits per IP in front of the app (platform repo). The backend limits
+what nginx cannot see -- an API key, an account, an email address -- with a
+`RateLimit` per limit (`app/ratelimit.py`), its rate a field of
+`[rate_limit]` (`RateLimitSettings`), so an unknown name stops startup.
+`LIMIT.hit(*key)` counts a request and raises `RateLimitExceeded` (429,
+`code: rate_limited`, `Retry-After` and `retry_after`) past the rate; declare
+`responses=RATE_LIMITED` (`app/api/errors.py`) on routes that can answer it.
+Counters are in memory, in a moving window: a restart forgets them, which is
+fine for stopping a runaway client and keeps the request path off SQLite's
+write lock. `RATE_LIMIT__ENABLED=false` turns every limit off.
+
 ### When the model cannot answer
 
 The self-hosted model runs on EC2 instances the proxy stops when idle, and a
@@ -1218,6 +1231,9 @@ await self.message_queue.put(
 - The interview session registry is per-process, so ending sessions on delete
   and `claim`'s takeover only work within one worker; see
   `InterviewSessionManager` for what degrades with several.
+- Rate limit counters (`app/ratelimit.py`) are per-process, so with more
+  than one worker a caller gets up to that many times each limit. Move them
+  to a shared store with the rooms.
 - The test suite (`uv run pytest`) covers specific behaviour rather than every
   endpoint: each module builds its own in-memory SQLite database or none, with
   no shared fixtures beyond the throwaway secrets in `tests/conftest.py`. The
