@@ -69,55 +69,53 @@ def setup():
             yield InterviewDataBase(session)
 
     app.dependency_overrides[get_db] = _db
-    client = TestClient(app)
     token = AuthToken(user_id=user_id, scope=Scope.USER).encode()
-    yield client, project_id, {"access_token": token}, engine
+    client = TestClient(app, cookies={"access_token": token})
+    yield client, project_id, engine
     app.dependency_overrides.clear()
 
 
-def _publish(client, project_id, cookies):
-    status = client.get(f"/api/projects/{project_id}/versions/status", cookies=cookies)
+def _publish(client, project_id):
+    status = client.get(f"/api/projects/{project_id}/versions/status")
     return client.post(
         f"/api/projects/{project_id}/versions",
         json={"publish": True},
         headers={"If-Match": status.headers["ETag"]},
-        cookies=cookies,
     )
 
 
 def test_a_save_must_be_based_on_the_current_revision(setup):
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
     url = f"/api/projects/{project_id}/guide"
-    loaded = client.get(url, cookies=cookies)
+    loaded = client.get(url)
     etag = loaded.headers["ETag"]
     edited = {**loaded.json(), "introduction": {"EN": "Hello"}}
 
-    assert client.put(url, json=edited, cookies=cookies).status_code == 428
+    assert client.put(url, json=edited).status_code == 428
 
-    saved = client.put(url, json=edited, headers={"If-Match": etag}, cookies=cookies)
+    saved = client.put(url, json=edited, headers={"If-Match": etag})
     assert saved.status_code == 200
     assert saved.headers["ETag"] != etag
 
     # A second editor still holding the first revision.
-    stale = client.put(url, json=edited, headers={"If-Match": etag}, cookies=cookies)
+    stale = client.put(url, json=edited, headers={"If-Match": etag})
     assert stale.status_code == 412
     assert stale.json()["code"] == "stale_revision"
     assert f'"{stale.json()["current_revision"]}"' == saved.headers["ETag"]
 
 
 def test_saving_one_part_leaves_the_others_editable_but_not_publishable(setup):
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
     guide_url = f"/api/projects/{project_id}/guide"
     consent_url = f"/api/projects/{project_id}/consent"
-    guide = client.get(guide_url, cookies=cookies)
-    consent_etag = client.get(consent_url, cookies=cookies).headers["ETag"]
-    status = client.get(f"/api/projects/{project_id}/versions/status", cookies=cookies)
+    guide = client.get(guide_url)
+    consent_etag = client.get(consent_url).headers["ETag"]
+    status = client.get(f"/api/projects/{project_id}/versions/status")
 
     saved = client.put(
         guide_url,
         json={**guide.json(), "introduction": {"EN": "Hello"}},
         headers={"If-Match": guide.headers["ETag"]},
-        cookies=cookies,
     )
     assert saved.status_code == 200
 
@@ -128,7 +126,6 @@ def test_saving_one_part_leaves_the_others_editable_but_not_publishable(setup):
             consent_url,
             json=consent,
             headers={"If-Match": consent_etag},
-            cookies=cookies,
         ).status_code
         == 200
     )
@@ -138,7 +135,6 @@ def test_saving_one_part_leaves_the_others_editable_but_not_publishable(setup):
         f"/api/projects/{project_id}/versions",
         json={"publish": True},
         headers={"If-Match": status.headers["ETag"]},
-        cookies=cookies,
     )
     assert publish.status_code == 412
     assert publish.json()["part"] is None
@@ -148,35 +144,36 @@ def test_saving_one_part_leaves_the_others_editable_but_not_publishable(setup):
         guide_url,
         json=guide.json(),
         headers={"If-Match": guide.headers["ETag"]},
-        cookies=cookies,
     )
     assert stale.status_code == 412
     assert stale.json()["part"] == "guide"
 
 
 def test_respondents_get_nothing_until_the_project_is_published(setup):
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
+    respondent = TestClient(app)
     languages = f"/api/projects/{project_id}/available_languages"
 
-    refused = client.get(languages)
+    refused = respondent.get(languages)
     assert refused.status_code == 409
     assert refused.json()["code"] == "not_published"
-    assert client.get(f"/api/projects/{project_id}/guide/consent/EN").status_code == 409
+    consent = respondent.get(f"/api/projects/{project_id}/guide/consent/EN")
+    assert consent.status_code == 409
 
     # The draft is for the project's collaborators only.
-    assert client.get(languages, params={"draft": True}).status_code == 401
-    draft = client.get(languages, params={"draft": True}, cookies=cookies)
+    assert respondent.get(languages, params={"draft": True}).status_code == 401
+    draft = client.get(languages, params={"draft": True})
     assert [lang["code"] for lang in draft.json()] == ["EN"]
 
-    published = _publish(client, project_id, cookies)
+    published = _publish(client, project_id)
     assert published.status_code == 200
     assert published.json()["semver"] == "1.0.0"
-    assert client.get(languages).status_code == 200
+    assert respondent.get(languages).status_code == 200
 
 
 def test_a_guide_with_an_empty_question_is_not_published(setup):
     # A new project's guide starts with one, and holds it until a save.
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
     with Session(engine) as session:
         projects = InterviewDataBase(session).projects
         guide = projects.get_guide(project_id)
@@ -184,7 +181,7 @@ def test_a_guide_with_an_empty_question_is_not_published(setup):
         projects.update_guide(project_id, guide)
         session.commit()
 
-    refused = _publish(client, project_id, cookies)
+    refused = _publish(client, project_id)
 
     assert refused.status_code == 409
     assert refused.json()["code"] == "cannot_publish"
@@ -196,7 +193,7 @@ def test_a_guide_with_an_empty_question_is_not_published(setup):
 
 def test_a_guide_saved_without_its_unwritten_questions_is_not_published(setup):
     # The doc saved the draft without them: only publishing waits on them.
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
     with Session(engine) as session:
         database = InterviewDataBase(session)
         database.content_docs.save(
@@ -209,7 +206,7 @@ def test_a_guide_saved_without_its_unwritten_questions_is_not_published(setup):
         )
         session.commit()
 
-    refused = _publish(client, project_id, cookies)
+    refused = _publish(client, project_id)
 
     assert refused.status_code == 409
     assert refused.json()["detail"] == (
@@ -218,7 +215,7 @@ def test_a_guide_saved_without_its_unwritten_questions_is_not_published(setup):
 
 
 def test_a_welcome_saved_without_its_contact_box_is_not_published(setup):
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
     with Session(engine) as session:
         database = InterviewDataBase(session)
         database.content_docs.save(
@@ -231,7 +228,7 @@ def test_a_welcome_saved_without_its_contact_box_is_not_published(setup):
         )
         session.commit()
 
-    refused = _publish(client, project_id, cookies)
+    refused = _publish(client, project_id)
 
     assert refused.status_code == 409
     assert refused.json()["detail"] == (
@@ -241,16 +238,17 @@ def test_a_welcome_saved_without_its_contact_box_is_not_published(setup):
 
 
 def test_distributed_interviews_run_the_published_version(setup):
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
+    respondent = TestClient(app)
     create = f"/api/projects/{project_id}/EN/interviews"
 
-    assert client.post(create, json={}).status_code == 409
+    assert respondent.post(create, json={}).status_code == 409
 
-    version_id = _publish(client, project_id, cookies).json()["id"]
-    assert client.post(create, json={}).status_code == 200
+    version_id = _publish(client, project_id).json()["id"]
+    assert respondent.post(create, json={}).status_code == 200
 
     # A test runs the draft: with nothing changed, that is the published one.
-    test = client.post(create, json={"interview_type": "manual_test"}, cookies=cookies)
+    test = client.post(create, json={"interview_type": "manual_test"})
     assert test.status_code == 200
 
     with Session(engine) as session:
@@ -261,27 +259,23 @@ def test_distributed_interviews_run_the_published_version(setup):
 
 
 def test_publishing_reports_what_blocks_it(setup):
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
     client.post(
         f"/api/projects/{project_id}/available_languages",
         json={"language": "DA", "translate": False},
-        cookies=cookies,
     )
     # Ready: a language still in progress would not hold publishing back.
     client.put(
         f"/api/projects/{project_id}/available_languages/DA/in_progress",
         json={"in_progress": False},
-        cookies=cookies,
     )
     url = f"/api/projects/{project_id}/guide"
-    loaded = client.get(url, cookies=cookies)
+    loaded = client.get(url)
     guide = loaded.json()
     guide["introduction"] = {"EN": "Hello"}
-    client.put(
-        url, json=guide, headers={"If-Match": loaded.headers["ETag"]}, cookies=cookies
-    )
+    client.put(url, json=guide, headers={"If-Match": loaded.headers["ETag"]})
 
-    refused = _publish(client, project_id, cookies)
+    refused = _publish(client, project_id)
 
     assert refused.status_code == 409
     assert refused.json()["code"] == "cannot_publish"
@@ -291,11 +285,10 @@ def test_publishing_reports_what_blocks_it(setup):
 def test_a_question_for_an_unsaved_section_is_told_apart(setup):
     # The editor asks for a question in a section added since the last save,
     # which the server does not have yet, and says so rather than "failed".
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
     response = client.post(
         f"/api/projects/{project_id}/EN/guide/section/question/generate",
         json={"prompt": "ask about bikes", "section_id": str(uuid4())},
-        cookies=cookies,
     )
     assert response.status_code == 404
     assert response.json()["code"] == "section_not_found"
@@ -317,13 +310,12 @@ def _draft_question_id(engine, project_id):
 
 
 def test_a_manual_test_can_start_at_a_question(setup):
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
     question_id = _draft_question_id(engine, project_id)
 
     created = client.post(
         f"/api/projects/{project_id}/EN/interviews",
         json={"interview_type": "manual_test", "start_question_id": question_id},
-        cookies=cookies,
     )
     assert created.status_code == 200
 
@@ -335,7 +327,6 @@ def test_a_manual_test_can_start_at_a_question(setup):
     listed = client.get(
         f"/api/projects/{project_id}/interviews",
         params={"interview_types": ["manual_test"]},
-        cookies=cookies,
     )
     assert listed.status_code == 200
     (row,) = listed.json()["items"]
@@ -343,7 +334,7 @@ def test_a_manual_test_can_start_at_a_question(setup):
 
 
 def test_only_a_manual_test_starts_part_way(setup):
-    client, project_id, cookies, engine = setup
+    client, project_id, engine = setup
     question_id = _draft_question_id(engine, project_id)
     create = f"/api/projects/{project_id}/EN/interviews"
 
@@ -351,14 +342,12 @@ def test_only_a_manual_test_starts_part_way(setup):
         refused = client.post(
             create,
             json={"interview_type": interview_type, "start_question_id": question_id},
-            cookies=cookies,
         )
         assert refused.status_code == 422
 
     unknown = client.post(
         create,
         json={"interview_type": "manual_test", "start_question_id": str(uuid4())},
-        cookies=cookies,
     )
     assert unknown.status_code == 422
 
@@ -367,34 +356,30 @@ def test_only_a_manual_test_starts_part_way(setup):
 
 
 def test_the_draft_is_served_in_a_versions_shape_to_compare_against(setup):
-    client, project_id, cookies, _ = setup
+    client, project_id, _ = setup
     guide_url = f"/api/projects/{project_id}/guide"
-    guide = client.get(guide_url, cookies=cookies)
+    guide = client.get(guide_url)
     client.put(
         guide_url,
         json={**guide.json(), "introduction": {"EN": "Hello"}},
         headers={"If-Match": guide.headers["ETag"]},
-        cookies=cookies,
     )
-    _publish(client, project_id, cookies)
-    guide = client.get(guide_url, cookies=cookies)
+    _publish(client, project_id)
+    guide = client.get(guide_url)
     client.put(
         guide_url,
         json={**guide.json(), "introduction": {"EN": "Hi"}},
         headers={"If-Match": guide.headers["ETag"]},
-        cookies=cookies,
     )
 
-    draft = client.get(f"/api/projects/{project_id}/versions/draft", cookies=cookies)
+    draft = client.get(f"/api/projects/{project_id}/versions/draft")
     assert draft.status_code == 200
-    status = client.get(f"/api/projects/{project_id}/versions/status", cookies=cookies)
+    status = client.get(f"/api/projects/{project_id}/versions/status")
     assert draft.headers["ETag"] == status.headers["ETag"]
     assert draft.json()["guide"]["introduction"] == {"EN": "Hi"}
 
     published_id = status.json()["published"]["id"]
-    published = client.get(
-        f"/api/projects/{project_id}/versions/{published_id}", cookies=cookies
-    ).json()
+    published = client.get(f"/api/projects/{project_id}/versions/{published_id}").json()
     assert published["guide"]["introduction"] == {"EN": "Hello"}
     # The content fields line up, so the two can be compared field by field.
     content = set(draft.json()) - {"revision"}
@@ -402,17 +387,17 @@ def test_the_draft_is_served_in_a_versions_shape_to_compare_against(setup):
 
 
 def test_a_project_is_copied_from_its_draft_or_one_of_its_versions(setup):
-    client, project_id, cookies, _ = setup
-    launch = _publish(client, project_id, cookies).json()
+    client, project_id, _ = setup
+    launch = _publish(client, project_id).json()
     url = f"/api/projects/{project_id}/clone"
 
-    from_draft = client.post(url, cookies=cookies)
+    from_draft = client.post(url)
     from_launch = client.post(
-        url, json={"version_id": launch["id"], "title": "  Pilot  "}, cookies=cookies
+        url, json={"version_id": launch["id"], "title": "  Pilot  "}
     )
-    duplicate = client.post(url, json={"title": "Pilot"}, cookies=cookies)
-    blank = client.post(url, json={"title": "  "}, cookies=cookies)
-    unknown = client.post(url, json={"version_id": str(uuid4())}, cookies=cookies)
+    duplicate = client.post(url, json={"title": "Pilot"})
+    blank = client.post(url, json={"title": "  "})
+    unknown = client.post(url, json={"version_id": str(uuid4())})
 
     assert from_draft.status_code == 200
     assert from_draft.json()["cloned_from_project_id"] == str(project_id)
@@ -423,7 +408,5 @@ def test_a_project_is_copied_from_its_draft_or_one_of_its_versions(setup):
     assert blank.status_code == 422
     assert from_launch.json()["cloned_from_version_id"] == launch["id"]
     assert unknown.status_code == 404
-    history = client.get(
-        f"/api/projects/{from_launch.json()['id']}/versions", cookies=cookies
-    ).json()
+    history = client.get(f"/api/projects/{from_launch.json()['id']}/versions").json()
     assert [v["label"] for v in history["items"]] == ["Copied from p, v1.0.0"]

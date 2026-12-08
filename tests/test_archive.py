@@ -67,21 +67,22 @@ def setup():
     app.dependency_overrides[get_db] = _db
     admin_id, editor_id, folder_id = ids
 
-    def cookies(user_id):
-        return {"access_token": AuthToken(user_id=user_id, scope=Scope.USER).encode()}
+    def signed_in(user_id):
+        token = AuthToken(user_id=user_id, scope=Scope.USER).encode()
+        return TestClient(app, cookies={"access_token": token})
 
-    yield TestClient(app), folder_id, project_id, cookies(admin_id), cookies(editor_id)
+    yield folder_id, project_id, signed_in(admin_id), signed_in(editor_id)
     app.dependency_overrides.clear()
 
 
-def _listing(client, cookies):
-    (folder,) = client.get("/api/folders", cookies=cookies).json()
+def _listing(client):
+    (folder,) = client.get("/api/folders").json()
     return folder, folder["projects"][0]
 
 
 def test_archiving_stamps_and_unarchiving_clears(setup):
-    client, folder_id, project_id, admin, _ = setup
-    folder, project = _listing(client, admin)
+    folder_id, project_id, admin, _ = setup
+    folder, project = _listing(admin)
     assert folder["archived_at"] is None
     assert project["archived_at"] is None
 
@@ -89,10 +90,10 @@ def test_archiving_stamps_and_unarchiving_clears(setup):
         f"/api/folders/{folder_id}/archive",
         f"/api/projects/{project_id}/archive",
     ):
-        response = client.patch(url, json={"archived": True}, cookies=admin)
+        response = admin.patch(url, json={"archived": True})
         assert response.status_code == 200
 
-    folder, project = _listing(client, admin)
+    folder, project = _listing(admin)
     assert folder["archived_at"] is not None
     assert project["archived_at"] is not None
 
@@ -100,30 +101,28 @@ def test_archiving_stamps_and_unarchiving_clears(setup):
         f"/api/folders/{folder_id}/archive",
         f"/api/projects/{project_id}/archive",
     ):
-        client.patch(url, json={"archived": False}, cookies=admin)
+        admin.patch(url, json={"archived": False})
 
-    folder, project = _listing(client, admin)
+    folder, project = _listing(admin)
     assert folder["archived_at"] is None
     assert project["archived_at"] is None
 
 
 def test_archiving_leaves_last_updated_alone(setup):
-    client, _, project_id, admin, _ = setup
-    _, project = _listing(client, admin)
+    _, project_id, admin, _ = setup
+    _, project = _listing(admin)
 
-    client.patch(
-        f"/api/projects/{project_id}/archive", json={"archived": True}, cookies=admin
-    )
+    admin.patch(f"/api/projects/{project_id}/archive", json={"archived": True})
 
-    _, archived = _listing(client, admin)
+    _, archived = _listing(admin)
     assert archived["last_updated"] == project["last_updated"]
 
 
 def test_only_admins_may_archive(setup):
-    client, folder_id, project_id, _, editor = setup
+    folder_id, project_id, _, editor = setup
     for url in (
         f"/api/folders/{folder_id}/archive",
         f"/api/projects/{project_id}/archive",
     ):
-        response = client.patch(url, json={"archived": True}, cookies=editor)
+        response = editor.patch(url, json={"archived": True})
         assert response.status_code == 403

@@ -35,6 +35,10 @@ from app.settings import app_secrets
 from app.types import CollaboratorRole, Scope
 
 
+def signed_in(token: str) -> TestClient:
+    return TestClient(app, cookies={"access_token": token})
+
+
 @pytest.fixture
 def setup():
     engine = create_engine(
@@ -81,17 +85,17 @@ def setup():
             yield InterviewDataBase(session)
 
     app.dependency_overrides[get_db] = _db
+    # Signed out, as the respondent following a link is.
     client = TestClient(app)
-    editor = {"access_token": AuthToken(user_id=owner_id, scope=Scope.USER).encode()}
-    viewer = {"access_token": AuthToken(user_id=viewer_id, scope=Scope.USER).encode()}
+    editor = signed_in(AuthToken(user_id=owner_id, scope=Scope.USER).encode())
+    viewer = signed_in(AuthToken(user_id=viewer_id, scope=Scope.USER).encode())
     yield client, engine, project_id, other_project_id, owner_id, editor, viewer
     app.dependency_overrides.clear()
 
 
-def _mint(client, project_id, cookies, **body) -> str:
-    response = client.post(
+def _mint(editor, project_id, **body) -> str:
+    response = editor.post(
         f"/api/projects/{project_id}/test_share",
-        cookies=cookies,
         **({"json": body} if body else {}),
     )
     assert response.status_code == 200, response.text
@@ -124,7 +128,7 @@ def _assert_invalid(response):
 
 def test_a_shared_link_runs_the_draft_without_an_account(setup):
     client, engine, project_id, _, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
+    share = _mint(editor, project_id)
 
     # Unpublished, so respondents get nothing; the link reads the draft.
     assert _languages(client, project_id).status_code == 401
@@ -144,10 +148,9 @@ def test_a_shared_link_runs_the_draft_without_an_account(setup):
         interview = session.execute(select(InterviewTable)).scalar_one()
         assert interview.via_share_link
 
-    listed = client.get(
+    listed = editor.get(
         f"/api/projects/{project_id}/interviews",
         params={"interview_types": ["manual_test"]},
-        cookies=editor,
     )
     (row,) = listed.json()["items"]
     assert row["via_share_link"] is True
@@ -155,8 +158,8 @@ def test_a_shared_link_runs_the_draft_without_an_account(setup):
 
 def test_a_link_redirects_only_when_minted_to(setup):
     client, engine, project_id, _, _, editor, _ = setup
-    plain = _mint(client, project_id, editor)
-    redirecting = _mint(client, project_id, editor, redirect=True)
+    plain = _mint(editor, project_id)
+    redirecting = _mint(editor, project_id, redirect=True)
 
     assert _start(client, project_id, plain).status_code == 200
     assert _start(client, project_id, redirecting).status_code == 200
@@ -167,10 +170,9 @@ def test_a_link_redirects_only_when_minted_to(setup):
         ).scalars()
         assert [i.redirects_on_completion for i in interviews] == [False, True]
 
-    listed = client.get(
+    listed = editor.get(
         f"/api/projects/{project_id}/interviews",
         params={"interview_types": ["manual_test"]},
-        cookies=editor,
     )
     rows = listed.json()["items"]
     assert sorted(row["redirects_on_completion"] for row in rows) == [False, True]
@@ -178,11 +180,10 @@ def test_a_link_redirects_only_when_minted_to(setup):
 
 
 def test_a_collaborators_own_test_is_not_marked_shared(setup):
-    client, engine, project_id, _, _, editor, _ = setup
-    created = client.post(
+    _, engine, project_id, _, _, editor, _ = setup
+    created = editor.post(
         f"/api/projects/{project_id}/EN/interviews",
         json={"interview_type": "manual_test"},
-        cookies=editor,
     )
     assert created.status_code == 200
     with Session(engine) as session:
@@ -191,11 +192,11 @@ def test_a_collaborators_own_test_is_not_marked_shared(setup):
 
 def test_revoking_ends_every_link_handed_out(setup):
     client, _, project_id, _, _, editor, _ = setup
-    first = _mint(client, project_id, editor)
-    second = _mint(client, project_id, editor)
+    first = _mint(editor, project_id)
+    second = _mint(editor, project_id)
     assert _languages(client, project_id, first).status_code == 200
 
-    revoked = client.delete(f"/api/projects/{project_id}/test_share", cookies=editor)
+    revoked = editor.delete(f"/api/projects/{project_id}/test_share")
     assert revoked.status_code == 204
 
     for share in (first, second):
@@ -203,15 +204,15 @@ def test_revoking_ends_every_link_handed_out(setup):
         _assert_invalid(_start(client, project_id, share))
 
     # A new link works; the revoked ones stay dead.
-    fresh = _mint(client, project_id, editor)
+    fresh = _mint(editor, project_id)
     assert _languages(client, project_id, fresh).status_code == 200
     _assert_invalid(_languages(client, project_id, first))
 
 
 def test_a_link_opens_only_its_own_project(setup):
     client, _, project_id, other_project_id, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
-    _mint(client, other_project_id, editor)
+    share = _mint(editor, project_id)
+    _mint(editor, other_project_id)
 
     _assert_invalid(_languages(client, other_project_id, share))
     _assert_invalid(_start(client, other_project_id, share))
@@ -219,7 +220,7 @@ def test_a_link_opens_only_its_own_project(setup):
 
 def test_a_malformed_or_expired_link_is_refused(setup):
     client, _, project_id, _, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
+    share = _mint(editor, project_id)
     claims = jwt.get_unverified_claims(share)
     secret = app_secrets.jwt_secret_key.get_secret_value()
 
@@ -234,21 +235,18 @@ def test_a_malformed_or_expired_link_is_refused(setup):
 
 def test_a_link_is_no_session(setup):
     """Signed with the same key as sessions, but never mistaken for one."""
-    client, _, project_id, _, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
+    _, _, project_id, _, _, editor, _ = setup
+    share = _mint(editor, project_id)
 
     with pytest.raises((JWTError, ValidationError)):
         AuthToken.decode(share)
-    refused = client.get(
-        f"/api/projects/{project_id}/versions/status",
-        cookies={"access_token": share},
-    )
+    refused = signed_in(share).get(f"/api/projects/{project_id}/versions/status")
     assert refused.status_code == 401
 
 
 def test_a_link_starts_manual_tests_only(setup):
     client, _, project_id, _, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
+    share = _mint(editor, project_id)
     assert _start(client, project_id, share, "synthetic_test").status_code == 400
 
 
@@ -256,20 +254,20 @@ def test_only_editors_may_share(setup):
     client, _, project_id, _, _, _, viewer = setup
     url = f"/api/projects/{project_id}/test_share"
     assert client.post(url).status_code == 401
-    assert client.post(url, cookies=viewer).status_code == 403
-    assert client.delete(url, cookies=viewer).status_code == 403
+    assert viewer.post(url).status_code == 403
+    assert viewer.delete(url).status_code == 403
 
 
 def test_demo_accounts_cannot_share(setup):
     client, engine, project_id, _, owner_id, editor, _ = setup
-    demo = {"access_token": AuthToken(user_id=owner_id, scope=Scope.DEMO).encode()}
-    refused = client.post(f"/api/projects/{project_id}/test_share", cookies=demo)
+    demo = signed_in(AuthToken(user_id=owner_id, scope=Scope.DEMO).encode())
+    refused = demo.post(f"/api/projects/{project_id}/test_share")
     assert refused.status_code == 403
     assert refused.json()["code"] == "demo_restricted"
 
     # A link minted before the owner became a demo account stops working:
     # a project a demo account owns may not be distributed.
-    share = _mint(client, project_id, editor)
+    share = _mint(editor, project_id)
     with Session(engine) as session:
         session.execute(
             update(UserTable).where(UserTable.id == owner_id).values(scope=Scope.DEMO)
@@ -278,12 +276,12 @@ def test_demo_accounts_cannot_share(setup):
     _assert_invalid(_languages(client, project_id, share))
     _assert_invalid(_start(client, project_id, share))
 
-    refused = client.post(f"/api/projects/{project_id}/test_share", cookies=editor)
+    refused = editor.post(f"/api/projects/{project_id}/test_share")
     assert refused.status_code == 403
     assert refused.json()["code"] == "demo_restricted"
 
 
 def test_an_unknown_project_is_refused(setup):
     client, _, project_id, _, _, editor, _ = setup
-    share = _mint(client, project_id, editor)
+    share = _mint(editor, project_id)
     _assert_invalid(_languages(client, uuid4(), share))

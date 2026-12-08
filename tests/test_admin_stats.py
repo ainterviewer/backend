@@ -35,6 +35,10 @@ from app.types import InterviewType, Scope
 TZ = lib_settings.tzinfo
 
 
+def signed_in(token: str) -> TestClient:
+    return TestClient(app, cookies={"access_token": token})
+
+
 @pytest.fixture
 def setup():
     engine = create_engine(
@@ -63,7 +67,7 @@ def setup():
     app.dependency_overrides[get_db] = _db
     dependencies._activity_recorded.clear()
     token = AuthToken(user_id=admin_id, scope=Scope.ADMIN).encode()
-    yield TestClient(app), {"access_token": token}, admin_id, engine
+    yield signed_in(token), admin_id, engine
     app.dependency_overrides.clear()
     dependencies._activity_recorded.clear()
 
@@ -74,22 +78,22 @@ def _activity(engine) -> list[UserActivityTable]:
 
 
 def test_a_scope_checked_request_records_the_day_once(setup):
-    client, cookies, admin_id, engine = setup
+    admin, admin_id, engine = setup
 
-    assert client.get("/api/admin/stats", cookies=cookies).status_code == 200
+    assert admin.get("/api/admin/stats").status_code == 200
     [row] = _activity(engine)
     assert row.user_id == admin_id
     assert row.day == datetime.datetime.now(TZ).date()
     first_seen = row.first_seen
 
     # Debounced in-process: a second request is not another write.
-    client.get("/api/admin/stats", cookies=cookies)
+    admin.get("/api/admin/stats")
     [row] = _activity(engine)
     assert row.last_seen == first_seen
 
     # Once the debounce has passed, the same row moves forward.
     dependencies._activity_recorded[admin_id] -= datetime.timedelta(hours=1)
-    client.get("/api/admin/stats", cookies=cookies)
+    admin.get("/api/admin/stats")
     [row] = _activity(engine)
     assert row.first_seen == first_seen
     assert row.last_seen > first_seen
@@ -100,12 +104,12 @@ def test_a_scope_checked_request_records_the_day_once(setup):
         assert user.last_active == row.last_seen
 
 
-def test_activity_of_a_deleted_user_ends_the_session(setup):
-    client, _, _, _ = setup
+@pytest.mark.usefixtures("setup")
+def test_activity_of_a_deleted_user_ends_the_session():
     ghost_id = uuid4()
     ghost = AuthToken(user_id=ghost_id, scope=Scope.ADMIN).encode()
     # The foreign key refuses the row: the session is no longer valid.
-    response = client.get("/api/admin/stats", cookies={"access_token": ghost})
+    response = signed_in(ghost).get("/api/admin/stats")
     assert response.status_code == 401
     # And the failed write gives its debounce slot back, so the next request
     # checks again instead of waiting the window out.
@@ -113,15 +117,15 @@ def test_activity_of_a_deleted_user_ends_the_session(setup):
 
 
 def test_a_role_checked_request_records_the_day(setup):
-    client, cookies, admin_id, engine = setup
+    admin, admin_id, engine = setup
     # Gated by `ProjectViewer` alone, with no scope token.
-    client.get(f"/api/projects/{uuid4()}/tests", cookies=cookies)
+    admin.get(f"/api/projects/{uuid4()}/tests")
     [row] = _activity(engine)
     assert row.user_id == admin_id
 
 
 def test_stats_are_admin_only(setup):
-    client, _, _, engine = setup
+    _, _, engine = setup
     with Session(engine) as session:
         member = UserTable(
             email="u@example.com", password="x", first_name="Ulf", scope=Scope.USER
@@ -130,7 +134,7 @@ def test_stats_are_admin_only(setup):
         session.commit()
         member_id = member.id
     user = AuthToken(user_id=member_id, scope=Scope.USER).encode()
-    response = client.get("/api/admin/stats", cookies={"access_token": user})
+    response = signed_in(user).get("/api/admin/stats")
     assert response.status_code == 403
 
 
@@ -237,15 +241,15 @@ def test_interviews_and_projects_are_counted_per_day():
     assert yesterday.projects == 0
 
 
-def test_me_of_a_deleted_user_is_401_inside_the_debounce(setup):
-    client, _, _, _ = setup
+@pytest.mark.usefixtures("setup")
+def test_me_of_a_deleted_user_is_401_inside_the_debounce():
     ghost_id = uuid4()
     ghost = AuthToken(user_id=ghost_id, scope=Scope.ADMIN).encode()
     # A database reset outside the process leaves the debounce slot claimed,
     # so no write happens to trip the foreign key.
     dependencies._activity_recorded[ghost_id] = now()
     try:
-        response = client.get("/api/me", cookies={"access_token": ghost})
+        response = signed_in(ghost).get("/api/me")
     finally:
         dependencies._activity_recorded.pop(ghost_id, None)
     assert response.status_code == 401
