@@ -86,6 +86,12 @@ host = "http://localhost:8666"
 # each worker spends ~9s importing the app. Pass -n0 to run in one process,
 # which --pdb and -s need.
 addopts = ["-n", "4", "--dist", "worksteal"]
+# Classes of the app and the library named Test* (test setups and runs are a
+# product feature), which a test module importing them offers pytest to collect.
+# Named one by one, so a real test class pytest cannot collect still warns.
+filterwarnings = [
+  "ignore:cannot collect test class '(TestSetupTable|TestRunTable|TestRunStatus|TestRepository|TestType)':pytest.PytestCollectionWarning",
+]
 
 [tool.djlint]
 profile = "jinja"
