@@ -4,6 +4,33 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.0] - 2026-12-08
+
+### Features
+
+- (survey) Name "Other" in transcripts as the item does
+
+### Preview
+
+- [partner_api] (partner-api) Register partner API preview feature
+- [partner_api] (webhooks) Add webhook endpoint and delivery tables
+- [partner_api] (webhooks) Enqueue interview events on status changes
+- [partner_api] (webhooks) Send queued deliveries with a background dispatcher
+- [partner_api] (partner-api) Add folder-scoped API keys
+- [partner_api] (partner-api) Serve a folder's interviews and transcripts at /api/v1
+- [partner_api] (partner-api) List only the partner API's own error codes in its schema
+- [partner_api] (partner-api) Let folder admins manage API keys and webhooks
+- [partner_api] (partner-api) Default new API keys to 90 days
+
+### Internal
+
+- (api) Add an in-memory rate limiter for per-caller limits
+- (exports) Read transcripts once for the exports and the partner API
+- (api) Include the folder in a project's response
+- (survey) Read what an answer chose from its survey item
+- (webhooks) Point code comments at AGENTS.md, not a local plan
+- Keep pointers to local plans out of the repository
+
 ## [0.10.51] - 2026-12-04
 
 ### Features
