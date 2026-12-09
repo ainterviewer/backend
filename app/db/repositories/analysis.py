@@ -400,32 +400,16 @@ class AnalysisRepository(BaseRepository):
             return statement
         return statement.where(MessageTable.question_id.in_(question_ids))
 
-    def _load_context(
-        self,
-        statement,
-        context_before: bool,
-        context_after: bool,
-        include_previous_on_user: bool = False,
-    ):
-        """Fetches related messages, context_before returns all messages
-        to and with the previous main_question and after_context returns all
-        messages up to the next main question"""
-
-        if not context_before and not context_after and not include_previous_on_user:
+    def _include_questions_answered(self, statement, include_previous_on_user: bool):
+        """With `include_previous_on_user`, add the message before each matched
+        respondent message -- the question it answers -- to the matches."""
+        if not include_previous_on_user:
             return statement
 
-        # Convert current statement to a subquery to get matched messages
         matched_messages = statement.subquery("matched")
-
-        # Build conditions for the expanded query
-        conditions: list = [
-            # Include all originally matched messages
-            MessageTable.id.in_(select(matched_messages.c.id))
-        ]
-
-        if include_previous_on_user:
-            # Include previous message if current message is from user
-            conditions.append(
+        return select(MessageTable).where(
+            or_(
+                MessageTable.id.in_(select(matched_messages.c.id)),
                 exists(
                     select(1)
                     .select_from(matched_messages)
@@ -435,45 +419,9 @@ class AnalysisRepository(BaseRepository):
                         & (MessageTable.interview_id == matched_messages.c.interview_id)
                         & (MessageTable.message_id == matched_messages.c.message_id - 1)
                     )
-                )
+                ),
             )
-
-        if context_before:
-            # Include messages from previous main_question
-            conditions.append(
-                exists(
-                    select(1)
-                    .select_from(matched_messages)
-                    .where(
-                        (MessageTable.project_id == matched_messages.c.project_id)
-                        & (MessageTable.section == matched_messages.c.section)
-                        & (
-                            MessageTable.main_question
-                            == matched_messages.c.main_question - 1
-                        )
-                    )
-                )
-            )
-
-        if context_after:
-            # Include messages from next main_question
-            conditions.append(
-                exists(
-                    select(1)
-                    .select_from(matched_messages)
-                    .where(
-                        (MessageTable.project_id == matched_messages.c.project_id)
-                        & (MessageTable.section == matched_messages.c.section)
-                        & (
-                            MessageTable.main_question
-                            == matched_messages.c.main_question + 1
-                        )
-                    )
-                )
-            )
-
-        # Return new statement with all conditions
-        return select(MessageTable).where(or_(*conditions))
+        )
 
     def count_filtered_messages(
         self,
@@ -504,8 +452,6 @@ class AnalysisRepository(BaseRepository):
         project_id: UUID4,
         offset: int,
         limit: int,
-        context_before: bool = False,
-        context_after: bool = False,
         include_previous_on_user: bool = False,
         code_ids: list[UUID4] | None = None,
         search_text: str | None = None,
@@ -524,8 +470,8 @@ class AnalysisRepository(BaseRepository):
             statement, search_text, exact_match, case_sensitive
         )
         statement = self._apply_questions_filter(statement, question_ids)
-        statement = self._load_context(
-            statement, context_before, context_after, include_previous_on_user
+        statement = self._include_questions_answered(
+            statement, include_previous_on_user
         )
 
         # A fixed order, or consecutive pages are free to overlap and skip:
