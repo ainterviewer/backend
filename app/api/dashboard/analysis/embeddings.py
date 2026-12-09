@@ -1,17 +1,11 @@
-import re
-from collections.abc import Iterable
 from dataclasses import replace
-from typing import Annotated, Literal
-from uuid import UUID
+from typing import Annotated
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from pydantic import UUID4
 from sqlalchemy.exc import NoResultFound
 from starlette.concurrency import run_in_threadpool
 
-from ainterviewer.constants import LANGUAGES
-from ainterviewer.interview_guides import SurveyItem
-from ainterviewer.interview_guides.survey_items import CheckboxItem
 from ainterviewer.types import EmbeddingKind
 
 from ....db.repositories.embedding import (
@@ -19,35 +13,10 @@ from ....db.repositories.embedding import (
     DEFAULT_BROWSE_ORDER,
     BrowseGrouping,
     BrowseOrder,
-    ChunkCoordinates,
-    CodeCoverage,
     EmbeddingFilters,
 )
-from ....db.repositories.project import render_default_guide
-from ....db.search.code_lookup import CodeIndex, resolve_all
-from ....db.search.keyword_query import MARKUP_PATTERN, Scope, parse
-from ....db.search.places import (
-    NO_LONGER_IN_THE_GUIDE,
-    Coordinate,
-    Places,
-    project_places,
-    removed_section,
-)
-from ....db.search.survey_answers import (
-    CATEGORICAL_TYPES,
-    NUMERIC_TYPES,
-    TEMPORAL_TYPES,
-    OptionValue,
-    Range,
-    SurveyFilter,
-    TextValue,
-    Value,
-    answer_rows,
-    matching_interviews,
-    normalize_answer,
-    options_of,
-    values_of,
-)
+from ....db.search.code_lookup import CodeIndex
+from ....db.search.keyword_query import Scope
 from ....dependencies import (
     DBSession,
     ProjectEditor,
@@ -56,7 +25,6 @@ from ....dependencies import (
     require_preview,
 )
 from ....schemas.embeddings import (
-    CodeFacet,
     CodeFacets,
     EmbeddingBackfillResponse,
     EmbeddingBrowseResponse,
@@ -65,17 +33,17 @@ from ....schemas.embeddings import (
     EmbeddingClusterResponse,
     EmbeddingCodeSimilarResponse,
     EmbeddingFilterParams,
-    EmbeddingGroup,
-    EmbeddingSearchHit,
     EmbeddingSearchResponse,
     EmbeddingSimilarResponse,
     EmbeddingStatus,
     InterviewTranscript,
     SearchPageParams,
-    SurveyFacet,
     SurveyFacets,
-    SurveyFacetValue,
 )
+from ....services.analysis.facets import code_facets, survey_facets
+from ....services.analysis.filters import checked_keyword, parse_embedding_filters
+from ....services.analysis.hits import search_hits
+from ....services.analysis.points import point_groups
 from ....services.embeddings.backfill import pending_chunks
 from ....services.embeddings.client import EmbeddingUnavailable, embedding_client
 from ....services.embeddings.clustering import (
@@ -107,232 +75,9 @@ def embedding_filters(
     db: DBSession,
     params: Annotated[EmbeddingFilterParams, Query()],
 ) -> EmbeddingFilters:
-    """The filters a search asked for, parsed and checked against the project.
-
-    A dependency rather than a validator on the model because checking the
-    `code:` terms of a keyword query takes the project's codebook, and because
-    the question and survey parameters name questions by their place in the
-    current guide, which takes the project's guide to turn into the questions
-    rows carry.
-    """
-    places = db.projects.places(project_id)
-    questions = _parse_questions(params.question)
-    return EmbeddingFilters(
-        interview_ids=params.interview_id,
-        languages=params.language,
-        status=params.status,
-        participant_id=params.participant_id,
-        created_after=params.created_after,
-        created_before=params.created_before,
-        include_synthetic=params.include_synthetic,
-        questions=None if questions is None else places.selection(questions),
-        keyword=_checked_keyword(params.keyword, db, project_id),
-        keyword_scope=params.keyword_scope,
-        survey=_parse_survey(params.survey, params.survey_range, places),
-        coded_mine=params.coded_mine,
-        coded_others=params.coded_others,
-        coder_join=params.coder_join,
-        coder_id=params.coder_id,
-        main_answers_only=params.main_answers_only,
-    )
-
-
-def _parse_questions(raw: list[str] | None) -> list[tuple[int, int]] | None:
-    """`["0,2", "1,0"]` to `[(0, 2), (1, 0)]`, or 400 saying which one was bad.
-
-    Guide coordinates are a pair and FastAPI has no query type for one, so they
-    arrive as text and are checked here. Rejecting the malformed value by name
-    beats a filter that silently matches nothing -- the difference between a
-    typo and an empty corpus is not something a reader can see on the map.
-    """
-    if not raw:
-        return None
-
-    questions: list[tuple[int, int]] = []
-    for value in raw:
-        parts = value.split(",")
-        if len(parts) != 2:
-            raise HTTPException(
-                400,
-                detail=(
-                    f"question {value!r} is not a 'section,main_question' pair, "
-                    "e.g. '0,2'"
-                ),
-            )
-        try:
-            section, main_question = (int(part) for part in parts)
-        except ValueError:
-            raise HTTPException(
-                400,
-                detail=(
-                    f"question {value!r} is not a 'section,main_question' pair "
-                    "of whole numbers, e.g. '0,2'"
-                ),
-            ) from None
-        if section < 0 or main_question < 0:
-            raise HTTPException(
-                400,
-                detail=(
-                    f"question {value!r} has a negative index; guide "
-                    "coordinates are zero-based and count up"
-                ),
-            )
-        pair = (section, main_question)
-        # Deduplicated because the same question arriving twice would widen
-        # nothing and only lengthen the OR the scan is filtered by.
-        if pair not in questions:
-            questions.append(pair)
-
-    return questions
-
-
-def _survey_coordinate(param: str, value: str) -> tuple[Coordinate, str]:
-    """Split `"0,2=option:1"` into `((0, 2), "option:1")`, or 400 saying why not.
-
-    The coordinate is separated from the value by the first `=`, which no guide
-    coordinate can contain -- so a value holding one, as a write-in easily
-    might, still arrives whole.
-    """
-    coordinate, separator, rest = value.partition("=")
-    if not separator:
-        raise HTTPException(
-            400,
-            detail=(
-                f"{param} {value!r} is not a 'section,main_question=value' "
-                "selection, e.g. '0,2=option:1'"
-            ),
-        )
-    pairs = _parse_questions([coordinate])
-    if not pairs:
-        raise HTTPException(400, detail=f"{param} {value!r} names no question")
-    return pairs[0], rest
-
-
-def _parse_survey_values(raw: list[str] | None) -> dict[Coordinate, tuple[Value, ...]]:
-    """`["0,2=option:1", "0,2=text:kayaking"]` to the values chosen per item."""
-    chosen: dict[Coordinate, list[Value]] = {}
-    for entry in raw or []:
-        coordinate, rest = _survey_coordinate("survey", entry)
-        kind, separator, body = rest.partition(":")
-        if not separator or kind not in {"option", "text"}:
-            raise HTTPException(
-                400,
-                detail=(
-                    f"survey value {rest!r} is neither 'option:<n>' nor 'text:<answer>'"
-                ),
-            )
-
-        if kind == "option":
-            try:
-                position = int(body)
-            except ValueError:
-                raise HTTPException(
-                    400, detail=f"survey value {rest!r} has a non-numeric option"
-                ) from None
-            if position < 0:
-                raise HTTPException(
-                    400,
-                    detail=(
-                        f"survey value {rest!r} has a negative option; option "
-                        "positions are zero-based and count up"
-                    ),
-                )
-            value: Value = OptionValue(position)
-        else:
-            # Normalized here so the filter compares the way the answers were
-            # counted -- an option and a write-in only ever differ by whether
-            # the item had it, never by spacing or case.
-            value = TextValue(normalize_answer(body))
-
-        values = chosen.setdefault(coordinate, [])
-        # Deduplicated: the same value twice widens nothing.
-        if value not in values:
-            values.append(value)
-
-    return {coordinate: tuple(values) for coordinate, values in chosen.items()}
-
-
-def _parse_survey_ranges(raw: list[str] | None) -> dict[Coordinate, Range]:
-    """`["0,3=25..34"]` to a range per item, either end allowed to be open."""
-    ranges: dict[Coordinate, Range] = {}
-    for entry in raw or []:
-        coordinate, rest = _survey_coordinate("survey_range", entry)
-        low, separator, high = rest.partition("..")
-        if not separator:
-            raise HTTPException(
-                400,
-                detail=(
-                    f"survey_range {rest!r} is not a 'low..high' range; leave a "
-                    "side empty for an open end, e.g. '25..' or '..34'"
-                ),
-            )
-        if not low and not high:
-            # Both ends open is every answer, which is what asking for no
-            # filter looks like -- and a range nothing can fail is not one.
-            continue
-        ranges[coordinate] = Range(low=low or None, high=high or None)
-    return ranges
-
-
-def _parse_survey(
-    values: list[str] | None, ranges: list[str] | None, places: Places
-) -> SurveyFilter | None:
-    """The survey filter both parameters describe, or None where neither asks
-    for anything. The parameters name items by place in the current guide;
-    the filter holds the questions there."""
-
-    def question_at(coordinate: Coordinate) -> UUID:
-        question_id = places.key_at(coordinate)
-        if question_id is None:
-            section, main_question = coordinate
-            raise HTTPException(
-                400,
-                detail=(f"survey names no question at {section},{main_question}"),
-            )
-        return question_id
-
-    parsed = SurveyFilter(
-        values={
-            question_at(coordinate): chosen
-            for coordinate, chosen in _parse_survey_values(values).items()
-        },
-        ranges={
-            question_at(coordinate): bounds
-            for coordinate, bounds in _parse_survey_ranges(ranges).items()
-        },
-    )
-    return parsed or None
-
-
-def _checked_keyword(raw: str | None, db: DBSession, project_id: UUID4) -> str | None:
-    """The keyword query, parsed here so a bad one is a 400 and not a 500.
-
-    Parsed and thrown away rather than passed on as a tree: the repository takes
-    a string and parses it itself, so that a caller which never touches this
-    endpoint -- a script, a test -- gets the same language. Parsing twice costs
-    nothing next to the scan, and it buys an error raised where FastAPI can turn
-    it into a response.
-
-    Any `code:` reference is placed in the project's codebook here too, and for
-    the same reason. It is the half of reading a query that needs a project:
-    whether `code:stress` names anything, and whether it names only one thing,
-    cannot be known by a parser. Left to the repository it would surface as a
-    500 from inside a scan; left out altogether it would be a filter that
-    quietly matched nothing, which reads as "nobody was coded that way" rather
-    than as "there is no such code".
-
-    A `KeywordQueryError` from either answers 400 with the `position` of the
-    offending character, so the client can point at it.
-    """
-    if raw is None or not raw.strip():
-        return raw
-
-    node = parse(raw)
-    if node is not None:
-        # `db` is the repository facade; the lookup wants the session it
-        # wraps, which is the same one every repository on it shares.
-        resolve_all(db.session, project_id, node)
-    return raw
+    """The filters a search asked for, parsed and checked against the project;
+    see `parse_embedding_filters`."""
+    return parse_embedding_filters(db, project_id, params)
 
 
 @router.get(
@@ -389,15 +134,6 @@ async def search_embeddings(
         # i.e. the model changed and the corpus has not been re-embedded.
         raise HTTPException(409, detail=str(error))
 
-    places = db.projects.places(project_id)
-    turns = db.embeddings.turns_for(
-        [hit.embedding for hit in result.hits],
-        filters,
-        whole_interviews=whole_interviews,
-        places=places,
-    )
-    numbers = db.embeddings.interview_numbers(project_id)
-
     return EmbeddingSearchResponse(
         query=query,
         kind=kind,
@@ -406,16 +142,13 @@ async def search_embeddings(
         total=result.total,
         interviews=result.interviews,
         offset=page.offset,
-        items=[
-            EmbeddingSearchHit.from_hit(
-                hit.embedding,
-                hit.score,
-                turns.get(hit.embedding.id),
-                numbers.get(hit.embedding.interview_id),
-                places=places,
-            )
-            for hit in result.hits
-        ],
+        items=search_hits(
+            db,
+            project_id,
+            [(hit.embedding, hit.score) for hit in result.hits],
+            filters,
+            whole_interviews=whole_interviews,
+        ),
     )
 
 
@@ -482,271 +215,19 @@ async def browse_embeddings(
         group_by=group_by,
     )
 
-    places = db.projects.places(project_id)
-    turns = db.embeddings.turns_for(
-        result.units, filters, whole_interviews=whole_interviews, places=places
-    )
-    numbers = db.embeddings.interview_numbers(project_id)
-
     return EmbeddingBrowseResponse(
         kind=kind,
         total=result.total,
         interviews=result.interviews,
         offset=page.offset,
-        items=[
-            EmbeddingSearchHit.from_hit(
-                unit,
-                None,
-                turns.get(unit.id),
-                numbers.get(unit.interview_id),
-                places=places,
-            )
-            for unit in result.units
-        ],
+        items=search_hits(
+            db,
+            project_id,
+            [(unit, None) for unit in result.units],
+            filters,
+            whole_interviews=whole_interviews,
+        ),
     )
-
-
-# The longest tail of write-in answers the picker is offered. A conversational
-# interview can put a distinct wording on nearly every respondent, and a filter
-# listing four hundred one-interview values is a filter nobody can read.
-MAX_WRITE_INS = 20
-
-_MARKUP = re.compile(MARKUP_PATTERN)
-
-
-def _facet_filter(item) -> tuple[Literal["values", "range"], bool] | None:
-    """How an item is filtered, or None where it cannot be.
-
-    A free-text question has no survey item and so nothing to offer: its
-    answers are what the keyword filter is for.
-    """
-    if isinstance(item, CATEGORICAL_TYPES):
-        return "values", isinstance(item, CheckboxItem)
-    if isinstance(item, NUMERIC_TYPES + TEMPORAL_TYPES):
-        return "range", False
-    return None
-
-
-def _facet_values(rows: list, options: list[str]) -> tuple[list[SurveyFacetValue], int]:
-    """Every answer on offer for one categorical item, and how many gave it.
-
-    Counted by interview and not by answer: the two only differ for a checkbox,
-    where one respondent holds several values, and a count that read higher
-    than the number of interviews it can return would be a count of the wrong
-    thing.
-
-    The authored options are always listed, in order and even at zero. The
-    write-ins follow, commonest first, because they have no order of their own
-    and no promise that there are few of them.
-    """
-    by_option: dict[int, set[UUID]] = {}
-    write_ins: dict[str, tuple[str, set[UUID]]] = {}
-
-    for row in rows:
-        for value in values_of(row):
-            if isinstance(value, OptionValue):
-                by_option.setdefault(value.index, set()).add(row.interview_id)
-            else:
-                # The first spelling seen is the one shown; the key is the
-                # normalized form, which is what the filter matches on.
-                _, seen = write_ins.setdefault(value.text, (value.text, set()))
-                seen.add(row.interview_id)
-
-    values = [
-        SurveyFacetValue(
-            option=position,
-            label=option,
-            count=len(by_option.get(position, ())),
-        )
-        for position, option in enumerate(options)
-    ]
-
-    # Positions past the authored list: the item offered more options when
-    # these interviews ran than the guide does now. Kept rather than dropped --
-    # somebody answered them -- and labelled by position, which is all that is
-    # left of them.
-    for position in sorted(set(by_option) - set(range(len(options)))):
-        values.append(
-            SurveyFacetValue(
-                option=position,
-                label=f"Option {position + 1}",
-                count=len(by_option[position]),
-            )
-        )
-
-    ranked = sorted(write_ins.values(), key=lambda entry: (-len(entry[1]), entry[0]))
-    values.extend(
-        SurveyFacetValue(option=None, label=label, count=len(seen))
-        for label, seen in ranked[:MAX_WRITE_INS]
-    )
-
-    answered = {row.interview_id for row in rows}
-    return values, len(answered)
-
-
-def _facet_cohorts(
-    session,
-    project_id: UUID,
-    questions: Iterable[UUID],
-    survey: SurveyFilter | None,
-    scope: set[UUID],
-    include_synthetic: bool,
-) -> dict[UUID, set[UUID]]:
-    """Which interviews each item is counted over.
-
-    Every filter applies except the item's own selection. That exception is the
-    whole design: counted with it, choosing "Male" would take every other
-    option in the same item to zero and leave the reader inside a selection
-    they can no longer see out of -- the count that would tell them what
-    widening to "Non-binary" costs is exactly the one their current choice has
-    erased. Counted without it, the gender item still reads 56/62/3/1 over the
-    completed interviews, and the *age* item reads the ages of completed men.
-
-    One resolved set per selected item, intersected per facet, rather than one
-    query per facet: the selections are a handful and the sets are small.
-    """
-    if survey is None or not survey:
-        return {question: scope for question in questions}
-
-    each: dict[UUID, set[UUID]] = {}
-    for selected in survey.questions:
-        one = SurveyFilter(
-            values={selected: survey.values[selected]}
-            if selected in survey.values
-            else {},
-            ranges={selected: survey.ranges[selected]}
-            if selected in survey.ranges
-            else {},
-        )
-        each[selected] = matching_interviews(
-            session, project_id, one, include_synthetic=include_synthetic
-        )
-
-    cohorts: dict[UUID, set[UUID]] = {}
-    for question in questions:
-        cohort = set(scope)
-        for selected, matched in each.items():
-            if selected != question:
-                cohort &= matched
-        cohorts[question] = cohort
-    return cohorts
-
-
-def survey_facets(
-    session,
-    project_id: UUID,
-    include_synthetic: bool,
-    scope: set[UUID] | None = None,
-    survey: SurveyFilter | None = None,
-) -> SurveyFacets:
-    """The survey answers a project's interviews hold, as things to filter by.
-
-    A plain function rather than the endpoint itself so it can be read against
-    a database in a test, and so the session work happens in one place the
-    route can hand to a threadpool.
-
-    It reports the answers respondents *gave* rather than the options the guide
-    offers, for two reasons: a write-in has no authored option and would
-    otherwise be unfilterable, and a value with no interviews behind it is a
-    filter that empties the view with nothing on screen to explain why.
-    Authored options are still listed at zero, which says the same thing before
-    it happens.
-
-    Answers to a question the guide no longer has are still answers, and are
-    carried on the wording and options the interviews were actually asked with.
-
-    `scope` is the interviews the view's other filters leave, and `survey` the
-    cohort filter currently applied; together they decide what each item is
-    counted over -- see `_facet_cohorts`. The *items* and their options are
-    still drawn from the whole project, so a filter never removes the control
-    that would undo it: an option nobody in the cohort chose reads zero rather
-    than disappearing.
-    """
-    # The current draft, for the authored wording and the option labels. The
-    # interviews ran against per-interview snapshots, so this is what the
-    # questions are *called* and not what they were. Answers are grouped by
-    # the question they answer, and sent at its place in this guide.
-    guide = render_default_guide(session, project_id)
-    places = project_places(session, project_id, guide)
-
-    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
-
-    by_question: dict[UUID, list] = {}
-    for row in rows:
-        by_question.setdefault(row.question_id, []).append(row)
-
-    authored: dict[UUID, tuple[str, SurveyItem | None]] = {}
-    if guide is not None:
-        for section in guide.question_sections:
-            for question in section.questions:
-                authored[question.id] = (question.main_question, question.survey_item)
-
-    cohorts = _facet_cohorts(
-        session,
-        project_id,
-        by_question,
-        survey,
-        {row.interview_id for row in rows} if scope is None else scope,
-        include_synthetic,
-    )
-
-    items: list[SurveyFacet] = []
-    for key in sorted(by_question, key=places.of):
-        offered = by_question[key]
-        coordinate = places.of(key)
-        # The item is described from every answer ever given to it and counted
-        # over the cohort only: what the question *is* does not depend on who
-        # is currently being looked at.
-        cohort = cohorts[key]
-        here = [row for row in offered if row.interview_id in cohort]
-        observed = offered[0].item
-        shape = _facet_filter(observed)
-        if shape is None:
-            continue
-        filter_kind, multiple = shape
-
-        # A question the draft no longer has keeps the wording it was asked in.
-        question, draft_item = authored.get(key, (offered[0].question, None))
-        # Guide questions carry markup -- an underlined word, a link -- and the
-        # picker draws this as one truncated line of text, where a literal
-        # `<u>` is noise. The keyword filter strips the same tags out of the
-        # question side for the same reason: they are not words anybody said.
-        question = _MARKUP.sub("", question).strip()
-
-        facet = SurveyFacet(
-            section=coordinate[0],
-            main_question=coordinate[1],
-            question=question,
-            type=str(observed.type),
-            filter=filter_kind,
-            multiple=multiple,
-        )
-
-        if filter_kind == "values":
-            observed_options = options_of(observed) or []
-            draft_options = options_of(draft_item)
-            # The draft's wording is preferred, but only while it describes the
-            # same list: an item edited to offer a different number of options
-            # is no longer describing the answers these interviews gave, and
-            # labelling position 2 with whatever now sits there would put a
-            # word in a respondent's mouth.
-            options = (
-                draft_options
-                if draft_options is not None
-                and len(draft_options) == len(observed_options)
-                else observed_options
-            )
-            facet.values, facet.n_answered = _facet_values(here, options)
-        else:
-            ordered = sorted(row.content.strip() for row in here)
-            facet.low, facet.high = (
-                (ordered[0], ordered[-1]) if ordered else (None, None)
-            )
-            facet.n_answered = len({row.interview_id for row in here})
-
-        items.append(facet)
-
-    return SurveyFacets(items=items)
 
 
 @router.get(
@@ -792,40 +273,6 @@ async def read_survey_facets(
         scope,
         filters.survey,
     )
-
-
-def code_facets(
-    index: CodeIndex, coverage: CodeCoverage, kind: EmbeddingKind
-) -> CodeFacets:
-    """The coverage arranged as one number per code, plus one per branch.
-
-    A plain function rather than the endpoint itself, so the arithmetic that
-    turns chunk sets into badges can be read against a codebook in a test.
-
-    The branch total is the *union* of its codes' chunks and not the sum down
-    it: an answer coded both "Wellbeing/Strain" and its parent is one answer,
-    and adding the rows up would report it twice -- which is how a branch ends
-    up claiming more chunks than the corpus holds.
-    """
-    items = []
-    for code_id, subtree in index.subtrees().items():
-        branch: set[tuple] = set()
-        for descendant in subtree:
-            branch |= coverage.units.get(descendant, set())
-        if not branch:
-            # Nothing on it and nothing under it, so there is no number to
-            # send. A code the client does not hear about reads zero, which is
-            # what it is, and the alternative is the whole codebook coming back
-            # on every filter change to say nothing.
-            continue
-        items.append(
-            CodeFacet(
-                code_id=code_id,
-                count=len(coverage.units.get(code_id, set())),
-                subtree=len(branch),
-            )
-        )
-    return CodeFacets(kind=kind, total=coverage.total, items=items)
 
 
 @router.get(
@@ -907,7 +354,7 @@ async def read_interview_transcript(
         turns = db.embeddings.transcript(
             project_id=project_id,
             interview_id=interview_id,
-            keyword=_checked_keyword(keyword, db, project_id),
+            keyword=checked_keyword(keyword, db.session, project_id),
             keyword_scope=keyword_scope,
             places=db.projects.places(project_id),
         )
@@ -977,15 +424,6 @@ async def find_embeddings_like_code(
     except ValueError as error:
         raise HTTPException(409, detail=str(error))
 
-    places = db.projects.places(project_id)
-    turns = db.embeddings.turns_for(
-        [hit.embedding for hit in result.hits],
-        filters,
-        whole_interviews=whole_interviews,
-        places=places,
-    )
-    numbers = db.embeddings.interview_numbers(project_id)
-
     return EmbeddingCodeSimilarResponse(
         code_id=code_id,
         seeds=seeds,
@@ -993,16 +431,13 @@ async def find_embeddings_like_code(
         total=result.total,
         interviews=result.interviews,
         offset=page.offset,
-        items=[
-            EmbeddingSearchHit.from_hit(
-                hit.embedding,
-                hit.score,
-                turns.get(hit.embedding.id),
-                numbers.get(hit.embedding.interview_id),
-                places=places,
-            )
-            for hit in result.hits
-        ],
+        items=search_hits(
+            db,
+            project_id,
+            [(hit.embedding, hit.score) for hit in result.hits],
+            filters,
+            whole_interviews=whole_interviews,
+        ),
     )
 
 
@@ -1045,144 +480,27 @@ async def find_similar_embeddings(
         # not be reachable through it.
         raise HTTPException(404, detail="Embedding not found")
 
-    places = db.projects.places(project_id)
-    turns = db.embeddings.turns_for(
-        [source, *(hit.embedding for hit in result.hits)],
+    # The source is carded with the hits, so the lookups behind them are made
+    # once for the whole response.
+    source_hit, *hits = search_hits(
+        db,
+        project_id,
+        [(source, 1.0), *((hit.embedding, hit.score) for hit in result.hits)],
         filters,
         whole_interviews=whole_interviews,
-        places=places,
     )
-    numbers = db.embeddings.interview_numbers(project_id)
 
     return EmbeddingSimilarResponse(
-        source=EmbeddingSearchHit.from_hit(
-            source,
-            1.0,
-            turns.get(source.id),
-            numbers.get(source.interview_id),
-            places=places,
-        ),
+        source=source_hit,
         candidates=result.scored,
         total=result.total,
         interviews=result.interviews,
         offset=page.offset,
-        items=[
-            EmbeddingSearchHit.from_hit(
-                hit.embedding,
-                hit.score,
-                turns.get(hit.embedding.id),
-                numbers.get(hit.embedding.interview_id),
-                places=places,
-            )
-            for hit in result.hits
-        ],
+        items=hits,
     )
 
 
 PREVIEW_CHARS = 240
-
-# Guide question text is a label on a legend row, not a card: enough to
-# recognise the question, not to re-read it.
-GROUP_TEXT_CHARS = 120
-
-
-LANGUAGE_NAMES = {entry["code"]: entry["name"] for entry in LANGUAGES}
-
-
-def _point_groups(
-    session,
-    project_id: UUID4,
-    coordinates: list[ChunkCoordinates],
-) -> list[EmbeddingGroup]:
-    """The declared groups the plotted points fall into: sections, questions,
-    languages.
-
-    These are the baseline the clusters are read against. If colouring by one of
-    them reproduces the clustering, the clustering found scaffolding -- the
-    guide, or the respondent's language -- and not a theme. The language rows
-    exist because that failure is otherwise invisible: on a Danish/English
-    project the two biggest clusters were simply the two languages, and nothing
-    in the response said so.
-
-    Sized from the points rather than from the guide: a question nobody
-    answered is not a colour on this map, and an empty legend row would be one.
-    The wording comes from the project's default localization, which is the
-    current draft. The points' positions are already places in it (by question
-    id; see `ChunkCoordinates`), so a group is one question for every
-    interview; a question the draft has since dropped sits in a section after
-    its last and keeps only its number.
-    """
-    question_sizes: dict[tuple[int, int], int] = {}
-    section_sizes: dict[int, int] = {}
-    language_sizes: dict[str, int] = {}
-    for point in coordinates:
-        language_sizes[point.language] = language_sizes.get(point.language, 0) + 1
-        if point.section is None:
-            continue
-        section_sizes[point.section] = section_sizes.get(point.section, 0) + 1
-        if point.main_question is not None:
-            key = (point.section, point.main_question)
-            question_sizes[key] = question_sizes.get(key, 0) + 1
-
-    # Language needs no guide, so it is built before the early return: an
-    # INTERVIEW chunk carries no guide coordinates at all, and its map should
-    # still be colourable by language.
-    language_groups = [
-        EmbeddingGroup(
-            kind=GroupKind.LANGUAGE,
-            key=code,
-            label=code,
-            text=LANGUAGE_NAMES.get(code),
-            size=size,
-        )
-        for code, size in sorted(language_sizes.items(), key=lambda kv: -kv[1])
-    ]
-
-    if not section_sizes:
-        return language_groups
-
-    guide = render_default_guide(session, project_id)
-
-    section_text: dict[int, str] = {}
-    question_text: dict[tuple[int, int], str] = {}
-    if guide is not None:
-        section_text[removed_section(guide)] = NO_LONGER_IN_THE_GUIDE
-        for section_idx, section in enumerate(guide.question_sections):
-            if section.description:
-                section_text[section_idx] = section.description
-            for question_idx, question in enumerate(section.questions):
-                question_text[(section_idx, question_idx)] = question.main_question
-
-    def shorten(text: str | None) -> str | None:
-        if not text:
-            return None
-        text = " ".join(text.split())
-        if len(text) <= GROUP_TEXT_CHARS:
-            return text
-        return text[: GROUP_TEXT_CHARS - 1].rstrip() + "\u2026"
-
-    groups = [
-        EmbeddingGroup(
-            kind=GroupKind.SECTION,
-            key=str(section),
-            label=f"Section {section + 1}",
-            text=shorten(section_text.get(section)),
-            size=size,
-        )
-        for section, size in sorted(section_sizes.items())
-    ]
-    groups.extend(
-        EmbeddingGroup(
-            kind=GroupKind.QUESTION,
-            key=f"{section}.{main_question}",
-            label=f"Q{section + 1}.{main_question + 1}",
-            text=shorten(question_text.get((section, main_question))),
-            size=size,
-        )
-        for (section, main_question), size in sorted(question_sizes.items())
-    )
-    groups.extend(language_groups)
-    return groups
 
 
 @router.get(
@@ -1298,12 +616,16 @@ async def cluster_embeddings(
     wanted = {
         embedding_id for c in result.clusters for embedding_id in c.representatives
     }
-    representatives = db.embeddings.hydrate(list(wanted))
+    representatives = {
+        hit.id: hit
+        for hit in search_hits(
+            db,
+            project_id,
+            [(chunk, 1.0) for chunk in db.embeddings.hydrate(list(wanted)).values()],
+            filters,
+        )
+    }
     previews = db.embeddings.previews(ids, PREVIEW_CHARS)
-    turns = db.embeddings.turns_for(
-        list(representatives.values()), filters, places=places
-    )
-    numbers = db.embeddings.interview_numbers(project_id)
 
     # What every plotted point is, beyond where clustering put it -- so the
     # scatter can be coloured by the guide or by language as well as by the
@@ -1327,20 +649,14 @@ async def cluster_embeddings(
                 question_purity=cluster.purity.get(GroupKind.QUESTION),
                 language_purity=cluster.purity.get(GroupKind.LANGUAGE),
                 representatives=[
-                    EmbeddingSearchHit.from_hit(
-                        representatives[embedding_id],
-                        1.0,
-                        turns.get(embedding_id),
-                        numbers.get(representatives[embedding_id].interview_id),
-                        places=places,
-                    )
+                    representatives[embedding_id]
                     for embedding_id in cluster.representatives
                     if embedding_id in representatives
                 ],
             )
             for cluster in result.clusters
         ],
-        groups=_point_groups(
+        groups=point_groups(
             db.session,
             project_id,
             [by_id[point.embedding_id] for point in result.points],

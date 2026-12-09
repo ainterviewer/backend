@@ -12,10 +12,10 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import Session
 
 from ainterviewer.types import EmbeddingKind
-from app.api.dashboard.analysis.embeddings import code_facets
 from app.db.repositories.embedding import CodeCoverage
 from app.db.search.code_lookup import CodeIndex
 from app.db.tables import CodeTable
+from app.services.analysis.facets import code_facets
 from app.types import CodeKind
 from tests.helpers import create_schema
 

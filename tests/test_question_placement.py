@@ -21,7 +21,6 @@ from ainterviewer.interview_guides import (
 )
 from ainterviewer.interview_guides.survey_items import RadioItem
 from ainterviewer.types import MessageRole
-from app.api.dashboard.analysis.embeddings import survey_facets
 from app.db.repositories.project import render_default_guide
 from app.db.search.places import NO_LONGER_IN_THE_GUIDE, guide_places, project_places
 from app.db.search.survey_answers import (
@@ -33,6 +32,7 @@ from app.db.search.survey_answers import (
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import InterviewTable, MessageTable, ProjectContentTable
 from app.schemas.monitoring import ItemDistributionParams
+from app.services.analysis.facets import survey_facets
 from app.services.analysis.report import item_distributions
 from app.types import InterviewType
 from tests.helpers import create_schema

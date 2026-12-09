@@ -13,7 +13,6 @@ value nobody gave returns nothing rather than everything.
 import uuid
 
 import pytest
-from fastapi import HTTPException
 from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
@@ -31,7 +30,6 @@ from ainterviewer.interview_guides.survey_items import (
 )
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import EmbeddingKind, MessageRole, MessageType
-from app.api.dashboard.analysis.embeddings import _parse_survey, survey_facets
 from app.db.repositories.embedding import EmbeddingFilters, EmbeddingRepository
 from app.db.repositories.project import ProjectRepository, render_default_guide
 from app.db.search.places import guide_places
@@ -50,6 +48,8 @@ from app.db.tables import (
     MessageTable,
     ProjectContentTable,
 )
+from app.services.analysis.facets import survey_facets
+from app.services.analysis.filters import FilterError, parse_survey
 from app.types import InterviewType
 from tests.helpers import create_schema
 
@@ -166,7 +166,7 @@ def survey(values=None, ranges=None):
 
 def by_question(session, filter_: SurveyFilter | None) -> SurveyFilter | None:
     """A filter written by place in the guide, as the API turns it into the
-    questions there (`_parse_survey`)."""
+    questions there (`parse_survey`)."""
     if filter_ is None:
         return None
     places = ProjectRepository(session).places(PROJECT)
@@ -535,7 +535,7 @@ def at(coordinate):
 
 
 def parse(values, ranges):
-    return _parse_survey(values, ranges, PLACES)
+    return parse_survey(values, ranges, PLACES)
 
 
 class TestParsingTheWireFormat:
@@ -580,9 +580,9 @@ class TestParsingTheWireFormat:
         assert parse(None, None) is None
 
     def test_a_place_with_no_question_is_rejected(self):
-        with pytest.raises(HTTPException) as raised:
+        with pytest.raises(FilterError) as raised:
             parse(["5,0=option:1"], None)
-        assert raised.value.status_code == 400
+        assert raised.value.status == 400
 
     @pytest.mark.parametrize(
         "values,ranges",
@@ -596,9 +596,9 @@ class TestParsingTheWireFormat:
         ],
     )
     def test_a_malformed_filter_is_rejected_by_name(self, values, ranges):
-        with pytest.raises(HTTPException) as raised:
+        with pytest.raises(FilterError) as raised:
             parse(values, ranges)
-        assert raised.value.status_code == 400
+        assert raised.value.status == 400
 
 
 class TestFacetCohorts:
