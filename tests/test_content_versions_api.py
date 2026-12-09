@@ -177,6 +177,24 @@ def test_respondents_get_nothing_until_the_project_is_published(setup):
     assert respondent.get(languages).status_code == 200
 
 
+def test_the_history_lists_the_kinds_asked_for(setup):
+    client, project_id, _ = setup
+    url = f"/api/projects/{project_id}/versions"
+    status = client.get(f"{url}/status")
+    kept = client.post(
+        url, json={"label": "Kept"}, headers={"If-Match": status.headers["ETag"]}
+    )
+    assert kept.status_code == 200
+    assert _publish(client, project_id).status_code == 200
+
+    published = client.get(url, params={"kind": ["publish"]}).json()
+    both = client.get(url, params={"kind": ["publish", "manual"]}).json()
+
+    assert [v["kind"] for v in published["items"]] == ["publish"]
+    assert published["total"] == 1
+    assert both["total"] == client.get(url).json()["total"] == 2
+
+
 def test_a_guide_with_an_empty_question_is_not_published(setup):
     # A new project's guide starts with one, and holds it until a save.
     client, project_id, engine = setup

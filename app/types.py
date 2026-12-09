@@ -725,3 +725,9 @@ class ErrorCode(StrEnum):
     # A webhook URL that is not https, carries credentials, or resolves to an
     # address that is not public.
     WEBHOOK_URL_INVALID = "webhook_url_invalid"
+    # Analysis samples: the project's default cannot be deleted (make another
+    # the default first); a frozen sample's rules cannot change until it is
+    # unfrozen; two samples of one project cannot share a name.
+    DEFAULT_SAMPLE = "default_sample"
+    SAMPLE_FROZEN = "sample_frozen"
+    SAMPLE_NAME_TAKEN = "sample_name_taken"

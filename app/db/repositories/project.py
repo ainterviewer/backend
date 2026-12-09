@@ -81,6 +81,7 @@ from .errors import (
     RoleAboveOwnError,
 )
 from .permissions import can_moderate_project
+from .sample import SampleRepository
 from .version import VersionRepository, copy_content
 
 logger = logging.getLogger(__name__)
@@ -603,6 +604,7 @@ class ProjectRepository(BaseRepository):
                 config=interview_config or InterviewConfig(),
             )
         )
+        SampleRepository(self.session).ensure_default(project.id)
         self.session.commit()
 
         return project.id
@@ -700,6 +702,10 @@ class ProjectRepository(BaseRepository):
             label=_copied_from_label(base_title, source),
             user_id=owner_id,
         )
+        SampleRepository(self.session).copy_all(project_id, new_project.id)
+        # A source with no samples (made before they existed, never repaired)
+        # still gives the copy its default.
+        SampleRepository(self.session).ensure_default(new_project.id)
 
         # 4. Copy all test setups (configurations only, not their runs/interviews)
         test_setups = (

@@ -1836,6 +1836,95 @@ class MessageCommentTable(Base):
     )
 
 
+####################
+# Analysis samples #
+####################
+
+
+class AnalysisSampleTable(Base):
+    """A named set of a project's respondents that analysis counts over.
+
+    Defined by `rules` (a `SampleRules`, stored as JSON and validated on the
+    way in and out by `SampleRepository`), re-evaluated on every read so new
+    interviews that match join it. *Freezing* stores the rules' result in
+    `AnalysisSampleMemberTable` and reads that instead, so a finished analysis
+    stops moving; pins in `AnalysisSampleOverrideTable` apply on top either
+    way. See `app/services/analysis/samples.py`.
+
+    Every project has exactly one default (`is_default`, a partial unique
+    index): the sample an analysis view counts over until another is chosen.
+    `revision` is bumped in SQL on every change to what the sample holds, so
+    a client can key what it caches on it.
+    """
+
+    __tablename__ = "analysissample"
+    __table_args__ = (
+        UniqueConstraint("project_id", "name", name="analysissample_project_name"),
+        Index(
+            "uq_analysissample_default",
+            "project_id",
+            unique=True,
+            sqlite_where=sa.text("is_default"),
+            postgresql_where=sa.text("is_default"),
+        ),
+    )
+
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project.id", ondelete="CASCADE"), index=True
+    )
+    name: Mapped[str] = mapped_column()
+    description: Mapped[str] = mapped_column(Text, default="")
+    rules: Mapped[dict[str, Any]] = mapped_column(JSON)
+    is_default: Mapped[bool] = mapped_column(default=False)
+    #: When the sample was frozen, or NULL while its rules decide.
+    frozen_at: Mapped[datetime.datetime | None] = mapped_column(default=None)
+    revision: Mapped[int] = mapped_column(default=1)
+    created_by_id: Mapped[uuid.UUID | None] = mapped_column(
+        ForeignKey("user.id", ondelete="SET NULL"), index=True, default=None
+    )
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+    updated_at: Mapped[datetime.datetime] = mapped_column(default=now, onupdate=now)
+
+
+class AnalysisSampleOverrideTable(Base):
+    """One interview pinned into (`included`) or out of a sample by hand."""
+
+    __tablename__ = "analysissampleoverride"
+    __table_args__ = (
+        UniqueConstraint(
+            "sample_id", "interview_id", name="analysissampleoverride_interview"
+        ),
+    )
+
+    sample_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysissample.id", ondelete="CASCADE"), index=True
+    )
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("interview.id", ondelete="CASCADE"), index=True
+    )
+    included: Mapped[bool] = mapped_column()
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+
+
+class AnalysisSampleMemberTable(Base):
+    """One interview of a frozen sample's snapshot: what its rules matched
+    when it was frozen, before any pins."""
+
+    __tablename__ = "analysissamplemember"
+    __table_args__ = (
+        UniqueConstraint(
+            "sample_id", "interview_id", name="analysissamplemember_interview"
+        ),
+    )
+
+    sample_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("analysissample.id", ondelete="CASCADE"), index=True
+    )
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("interview.id", ondelete="CASCADE"), index=True
+    )
+
+
 ###########
 # Reports #
 ###########

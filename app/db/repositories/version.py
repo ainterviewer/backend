@@ -9,6 +9,7 @@ snapshot of the draft, and the editor the draft itself.
 import copy
 import hashlib
 import json
+from collections.abc import Sequence
 from typing import Any
 
 from pydantic import UUID4, BaseModel
@@ -275,22 +276,28 @@ class VersionRepository(BaseRepository):
         )
 
     def list_versions(
-        self, project_id: UUID4, limit: int, offset: int
+        self,
+        project_id: UUID4,
+        limit: int,
+        offset: int,
+        kinds: Sequence[ContentVersionKind] | None = None,
     ) -> tuple[list[ContentVersionSummaryPublic], int]:
-        """The project's versions, newest first, and how many there are."""
+        """The project's versions of `kinds` (every kind if None), newest
+        first, and how many there are."""
         content = self._content(project_id)
         digest = content_hash(content)
+        conditions = [ProjectContentVersionTable.project_id == project_id]
+        if kinds is not None:
+            conditions.append(ProjectContentVersionTable.kind.in_(kinds))
         versions = self.session.execute(
             select(ProjectContentVersionTable)
-            .where(ProjectContentVersionTable.project_id == project_id)
+            .where(*conditions)
             .order_by(ProjectContentVersionTable.version_no.desc())
             .limit(limit)
             .offset(offset)
         ).scalars()
         total = self.session.execute(
-            select(func.count(ProjectContentVersionTable.id)).where(
-                ProjectContentVersionTable.project_id == project_id
-            )
+            select(func.count(ProjectContentVersionTable.id)).where(*conditions)
         ).scalar_one()
         return [self._summary(v, content, digest) for v in versions], total
 

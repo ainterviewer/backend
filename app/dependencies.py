@@ -259,8 +259,11 @@ class ResourceRoleChecker:
         return token
 
 
-def require_preview(feature: PreviewFeature):
-    """A dependency refusing callers whose token does not carry `feature`.
+def require_preview(*features: PreviewFeature):
+    """A dependency refusing callers whose token carries none of `features`.
+
+    Several features where a surface belongs to more than one: analysis
+    samples serve both the codebook and the report, so either opens them.
 
     Read from the token rather than the user row so the check costs no query;
     the claim is re-read from the database on every refresh. No admin bypass,
@@ -269,7 +272,7 @@ def require_preview(feature: PreviewFeature):
     """
 
     def check(token: AuthToken = Depends(_decode_token)) -> AuthToken:
-        if not token.has_preview(feature):
+        if not any(token.has_preview(feature) for feature in features):
             # Its own code so the frontend can tell a token minted before an
             # admin gave the feature -- which a refresh fixes -- from any other
             # refusal, and refresh and retry once on it.

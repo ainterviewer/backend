@@ -27,6 +27,7 @@ from ...schemas.content import (
     ContentDraftPublic,
     ContentStatus,
     ContentVersionCreate,
+    ContentVersionParams,
     ContentVersionPublic,
     ContentVersionSummaryPublic,
 )
@@ -60,12 +61,14 @@ async def list_content_versions(
     jwt: DemoToken,
     _: ProjectViewer,
     params: Annotated[PageParams, Query()],
+    filters: Annotated[ContentVersionParams, Query()],
 ) -> PaginatedResponse[ContentVersionSummaryPublic]:
-    """The history, newest first."""
+    """The history, newest first, of the kinds `kind` names (every kind if
+    unset)."""
     # Against the draft as editors see it: an open guide room saves first.
     await content_rooms.flush(project_id)
     versions, total = db.versions.list_versions(
-        project_id, limit=params.limit, offset=params.offset
+        project_id, limit=params.limit, offset=params.offset, kinds=filters.kind
     )
     return PaginatedResponse(items=versions, total=total)
 

@@ -51,6 +51,13 @@ class ProjectLocalizationPublic(Schema):
     content_version_id: UUID4 | None = None
 
 
+class ContentVersionParams(Schema):
+    """Which versions a history lists."""
+
+    #: Only versions of these kinds; unset is every kind.
+    kind: list[ContentVersionKind] | None = None
+
+
 class ContentVersionSummaryPublic(Schema):
     """One version of a project's content, as the history lists it."""
 

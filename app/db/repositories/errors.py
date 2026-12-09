@@ -276,3 +276,35 @@ class CollaboratorNotFoundError(AppError):
 
     def __init__(self):
         super().__init__("Collaborator not found")
+
+
+class SampleNotFoundError(AppError):
+    """An analysis sample, or an interview named for one, that is not this
+    project's. Answered as a 404, like an id that does not exist."""
+
+    status = 404
+
+
+class DefaultSampleError(AppError):
+    """The project's default sample cannot be deleted: every analysis view
+    falls back to it. Another sample has to be made the default first."""
+
+    status = 409
+    code = ErrorCode.DEFAULT_SAMPLE
+
+
+class SampleFrozenError(AppError):
+    """A frozen sample's rules cannot change: it holds the interviews it held
+    when it was frozen, and new rules would describe something it does not
+    hold. Unfreeze it first."""
+
+    status = 409
+    code = ErrorCode.SAMPLE_FROZEN
+
+
+class SampleNameTakenError(AppError):
+    """Two samples of one project cannot share a name: the picker tells them
+    apart by it."""
+
+    status = 409
+    code = ErrorCode.SAMPLE_NAME_TAKEN

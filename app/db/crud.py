@@ -20,6 +20,7 @@ from .repositories import (
     ParticipantRepository,
     ProjectRepository,
     ReportRepository,
+    SampleRepository,
     StatsRepository,
     TestRepository,
     UserRepository,
@@ -61,6 +62,7 @@ class InterviewDataBase(PersistenceProtocol):
         self.participants: ParticipantRepository = ParticipantRepository(session)
         self.tests: TestRepository = TestRepository(session)
         self.analysis: AnalysisRepository = AnalysisRepository(session)
+        self.samples: SampleRepository = SampleRepository(session)
         self.assistance: AssistanceRepository = AssistanceRepository(session)
         self.newsletter: NewsletterRepository = NewsletterRepository(session)
         self.embeddings: EmbeddingRepository = EmbeddingRepository(session)

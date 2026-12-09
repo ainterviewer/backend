@@ -140,6 +140,8 @@ as a valid value.
   - `InterviewRepository`: Interview records, messages, feedback tracking
   - `AnalysisRepository`: the codebook, the codings made with it, comments,
     and the filtered-message queries
+  - `SampleRepository`: analysis samples -- their rules, pins and frozen
+    snapshots (see "Analysis samples")
   - `TestRepository`: Experiment management
   - `ParticipantRepository`, `AssistanceRepository`, `NewsletterRepository`
 - `errors.py` holds the domain exceptions repositories raise (e.g.
@@ -517,6 +519,44 @@ status, type and participant, so a result list costs one request rather than one
 per row. `uv run python -m app.services.embeddings.cli rehydrate-text` fills the column in for
 rows stored before it existed, matching on content hash so no vector is
 recomputed and no text can land beside a vector made from something else.
+
+### Analysis samples
+
+A sample is a named set of a project's respondents that analysis counts over,
+so that Explore, the codebook's counts, coding and the report all describe
+the same people instead of each applying its own filters
+(`AnalysisSampleTable`, `SampleRepository`, `app/services/analysis/samples.py`,
+routes under `/projects/{id}/analysis/samples`). Viewers read samples and
+editors define them. The routes open to holders of either the `codebook` or
+the `report` preview feature (`require_preview` takes several) and are closed
+to demo accounts.
+
+- **Rules, pins, snapshot.** A sample holds (its snapshot if frozen, else
+  what its `SampleRules` match now) + pinned in - pinned out. The rules
+  apply in a fixed order: the interview's own columns, then survey answers,
+  then one per participant (`interview_cohort`, over what qualified), then
+  the pins. Pins come last so an analyst can overrule deduplication too.
+  Freezing stores the result of the rules before pins
+  (`analysissamplemember`), so pins stay editable and unfreezing returns to
+  the rules with the pins kept. A frozen sample's rules cannot change
+  (`sample_frozen`).
+- **Rules name questions and options by id**, never by place: they are
+  stored, and outlive guide edits. `survey_filter_by_id` translates them
+  into the same `SurveyFilter` Explore's `?survey=` compiles to, through the
+  draft guide's option order. An option the guide no longer offers matches nobody, and the
+  rule is reported in `stale` rather than dropped. The rules are a JSON column
+  validated by `SampleRules`, which lives in `app/schemas/samples.py` so the
+  ORM need not import API schemas.
+- **Every project has exactly one default** (a partial unique index),
+  "All respondents" (distributed, any status): seeded by revision
+  `05862d031e42`, by `create_project`, and by `clone_project`, which copies
+  every sample's definition without pins or snapshots. `get_default` repairs a
+  project with none. The default cannot be deleted (`default_sample`).
+- **Interview-column conditions are spelled once**, in
+  `app/db/search/interviews.py` (`interview_conditions`), shared by sample
+  rules and Explore's interview filters (`EmbeddingRepository._interview_scope`).
+- `revision` is bumped in SQL on every change to what a sample holds, for
+  client caches.
 
 ### Configuration Management
 
