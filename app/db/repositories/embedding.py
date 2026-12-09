@@ -1037,9 +1037,8 @@ class EmbeddingRepository(BaseRepository):
     def _interview_scope(self, project_id: UUID, filters: EmbeddingFilters):
         """The interviews in scope, as a select of ids.
 
-        The same conditions `_candidate_statement` applies, expressed once here
-        so browsing and scanning cannot drift on what "completed, Danish, not a
-        test run" means.
+        Browsing and scanning both narrow by this one select, so they cannot
+        drift on what "completed, Danish, not a test run" means.
         """
         conditions = [InterviewTable.project_id == project_id]
         if not filters.include_synthetic:
@@ -1578,14 +1577,6 @@ class EmbeddingRepository(BaseRepository):
             EmbeddingTable.task == task,
         )
 
-        if filters.interview_ids is not None:
-            statement = statement.where(
-                EmbeddingTable.interview_id.in_(filters.interview_ids)
-            )
-
-        if filters.languages:
-            statement = statement.where(EmbeddingTable.language.in_(filters.languages))
-
         if filters.main_answers_only and kind == EmbeddingKind.MESSAGE:
             statement = statement.where(EmbeddingTable.sub_question == 0)
 
@@ -1601,34 +1592,11 @@ class EmbeddingRepository(BaseRepository):
         if coded is not None:
             statement = statement.where(coded)
 
-        interview_conditions = []
-        if not filters.include_synthetic:
-            interview_conditions.append(
-                InterviewTable.type != InterviewType.SYNTHETIC_TEST
-            )
-        if filters.status is not None:
-            interview_conditions.append(InterviewTable.status == filters.status)
-        if filters.participant_id is not None:
-            interview_conditions.append(
-                InterviewTable.participant_id == filters.participant_id
-            )
-        if filters.created_after is not None:
-            interview_conditions.append(
-                InterviewTable.created_at >= filters.created_after
-            )
-        if filters.created_before is not None:
-            interview_conditions.append(
-                InterviewTable.created_at <= filters.created_before
-            )
-
-        interview_conditions.extend(self._survey_conditions(project_id, filters))
-
-        if interview_conditions:
-            statement = statement.where(
-                EmbeddingTable.interview_id.in_(
-                    select(InterviewTable.id).where(*interview_conditions)
-                )
-            )
+        # Language and interview ids included: a chunk's language is its
+        # interview's, written from it on both the live path and the backfill.
+        statement = statement.where(
+            EmbeddingTable.interview_id.in_(self._interview_scope(project_id, filters))
+        )
 
         return statement
 
