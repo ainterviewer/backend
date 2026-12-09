@@ -5,7 +5,7 @@ respondent saw so one option counts as one across languages; a list counts
 the entries respondents commonly gave."""
 
 from ainterviewer.interview_guides import ListItem, RankingItem
-from app.api.dashboard.analysis.report import (
+from app.services.analysis.report import (
     MAX_LIST_ENTRIES,
     _Answer,
     _list_entries,

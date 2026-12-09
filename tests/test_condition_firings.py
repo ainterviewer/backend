@@ -23,14 +23,14 @@ from ainterviewer.interview_guides.conditions import (
     QuestionContext,
 )
 from ainterviewer.interview_guides.types import ConditionAction
-from app.api.dashboard.analysis.report import (
+from app.db.repositories.interview import InterviewRepository
+from app.db.tables import InterviewTable, ProjectFolderTable, ProjectTable
+from app.services.analysis.cohort import interview_cohort
+from app.services.analysis.report import (
     CONDITION_TASK,
     _condition_counts,
     _condition_firings,
 )
-from app.db.repositories.interview import InterviewRepository
-from app.db.tables import InterviewTable, ProjectFolderTable, ProjectTable
-from app.services.analysis.cohort import interview_cohort
 from app.types import InterviewType
 from tests.helpers import create_schema
 

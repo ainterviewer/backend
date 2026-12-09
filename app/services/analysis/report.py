@@ -1,0 +1,909 @@
+"""Per-question answer distributions for the analysis > report page.
+
+The unit here is the *authored question*: one entry per `(section,
+main_question)` of the interview guide. Probes are left out — they are
+generated during the interview, so there is no stable question for their
+answers to be a distribution *of*.
+
+Answers are not stored on the question. The interview writes the question as an
+assistant message (carrying the `survey_item` snapshot it was asked with) and
+the answer as the very next message of that interview, so the two are paired on
+`message_id + 1` -- see `Interview.receive_data` in the `ainterviewer` library,
+which inserts the answer at `current_message_id + 1`.
+"""
+
+import datetime
+import json
+import statistics
+from collections import Counter, defaultdict
+from typing import NamedTuple
+from uuid import UUID
+
+from pydantic import UUID4
+from sqlalchemy import and_, func, or_, select
+from sqlalchemy.orm import Session
+
+from ainterviewer.interview_guides import SurveyItem
+from ainterviewer.interview_guides.conditions import Condition
+from ainterviewer.interview_guides.survey_items import (
+    CheckboxItem,
+    DateItem,
+    DatetimeItem,
+    LikertGridItem,
+    LikertItem,
+    ListItem,
+    NumberItem,
+    RadioItem,
+    RankingItem,
+    SliderItem,
+    TimeItem,
+)
+from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
+
+from ...db.repositories.project import render_default_guide
+from ...db.search.places import NO_LONGER_IN_THE_GUIDE, Coordinate, project_places
+from ...db.search.survey_answers import (
+    index_options,
+    is_answer,
+    main_question_conditions,
+    normalize_answer,
+)
+from ...db.tables import InterviewTable, MessageTable, TaskTable
+from ...schemas.monitoring import (
+    AnswerSample,
+    CategoryCount,
+    ConditionFirings,
+    DistributionBucket,
+    DistributionKind,
+    GridRowDistribution,
+    GuideSection,
+    ItemDistribution,
+    ItemDistributionParams,
+    ItemDistributions,
+    NumericStats,
+    RankingOptionDistribution,
+)
+from .cohort import interview_cohort
+from .histogram import compute_histogram_buckets
+
+# The task row the interview writes for every condition it evaluates.
+CONDITION_TASK = "evaluate_condition"
+
+# What `response` holds when the conditions were met and the action fired.
+CONDITION_FIRED = "True"
+
+# A numeric item spanning at most this many whole numbers gets one bar per
+# number rather than being binned: a 1-7 slider binned into 20 buckets reads as
+# noise. The cap is on the *range*, not on how many distinct values were
+# actually answered -- the bars have to stand for every number in between, or
+# the axis stops being a number line.
+MAX_EXACT_RANGE = 25
+
+# How many distinct write-in answers a categorical item lists before the rest
+# are folded into a single summary line.
+MAX_OTHER_CATEGORIES = 8
+
+# A list item's entries are all typed in, so all of them are a tail; more of
+# it is shown than of a choice's write-ins, since it is the whole answer.
+MAX_LIST_ENTRIES = 15
+
+# Longest span a date item draws one bar per day for. Past it the bars are
+# months, which keeps a multi-year study from asking for a thousand of them.
+MAX_TEMPORAL_DAYS = 92
+
+# At or below this many answers a numeric/text item returns its raw values
+# instead of a histogram: twelve answers binned into twenty buckets is not a
+# distribution, it is a row of gaps.
+MAX_SAMPLE_ANSWERS = 30
+
+
+# What `SurveyItem.validate_answer` would call a skip. The interview stores
+# these verbatim as the answer's content.
+class _ValueCount(NamedTuple):
+    """A row shaped the way `compute_histogram_buckets` expects."""
+
+    value: float
+    count: int
+
+
+class _Answer(NamedTuple):
+    """One answer, with what is needed to place it.
+
+    `options` is the option list the respondent actually saw -- the snapshot
+    stored on the question message, in the language that interview ran in.
+    `None` for a question with no survey item.
+    """
+
+    content: str
+    language: LanguageCode
+    options: list[str] | None
+    # The whole snapshot, for a grid: its rows are what the answer is keyed by.
+    item: SurveyItem | None = None
+
+
+class _Firings(NamedTuple):
+    """How often one condition was evaluated, and how often it fired."""
+
+    evaluated: int
+    fired: int
+
+
+class _Collected:
+    """Raw answers to one authored question, before they become a distribution."""
+
+    def __init__(self) -> None:
+        self.n_asked = 0
+        self.n_skipped = 0
+        self.n_not_asked_by_condition = 0
+        self.answers: list[_Answer] = []
+        # The wording and item snapshot an interview actually used, as a
+        # fallback for questions the guide no longer has.
+        self.observed_question: str | None = None
+        self.observed_item: SurveyItem | None = None
+
+
+class _OtherEntry:
+    """A write-in value being accumulated across answers."""
+
+    def __init__(self, label: str) -> None:
+        self.label = label
+        self.count = 0
+        self.by_language: Counter[str] = Counter()
+
+
+def _numeric_distribution(
+    samples: list[AnswerSample],
+) -> tuple[list[DistributionBucket], NumericStats]:
+    """Bin numbers into bars, one per value while there are few enough of them."""
+    values = [sample.value for sample in samples]
+    counter = Counter(values)
+    stats = NumericStats(
+        min=min(values),
+        max=max(values),
+        mean=statistics.fmean(values),
+        median=statistics.median(values),
+    )
+
+    lowest, highest = int(min(values)), int(max(values))
+
+    if all(value.is_integer() for value in counter) and (
+        highest - lowest + 1 <= MAX_EXACT_RANGE
+    ):
+        exact: dict[int, Counter[str]] = defaultdict(Counter)
+        for sample in samples:
+            exact[int(sample.value)][sample.language] += 1
+
+        # Every number in the range gets a bar, answered or not. Listing only
+        # the values someone gave puts them on a band scale at even spacing,
+        # so 10 sits as far from 30 as 32 does from 33 and the axis reads as a
+        # list of labels rather than as a measurement.
+        buckets = [
+            DistributionBucket(
+                value=value,
+                count=sum(exact[value].values()),
+                label=str(value),
+                by_language=dict(exact[value]),
+            )
+            for value in range(lowest, highest + 1)
+        ]
+        return buckets, stats
+
+    rows = [_ValueCount(value, count) for value, count in sorted(counter.items())]
+    binned = compute_histogram_buckets(rows)
+
+    # The helper picks the edges; the samples are then re-walked against them
+    # so each bucket knows how it splits by language. Every bucket it returns
+    # is the same width, so the edge a value falls behind is arithmetic.
+    splits: list[Counter[str]] = [Counter() for _ in binned]
+    if len(binned) == 1:
+        for sample in samples:
+            splits[0][sample.language] += 1
+    else:
+        start = binned[0].value
+        step = binned[1].value - binned[0].value
+        for sample in samples:
+            index = int((sample.value - start) // step)
+            index = max(0, min(index, len(binned) - 1))
+            splits[index][sample.language] += 1
+
+    buckets = [
+        DistributionBucket(
+            value=bucket.value,
+            count=bucket.count,
+            label=bucket.label,
+            by_language=dict(split),
+        )
+        for bucket, split in zip(binned, splits)
+    ]
+    return buckets, stats
+
+
+#: The items `_categorical_counts` counts: one choice, or several, from a list
+#: of options.
+type _Choice = RadioItem | LikertItem | CheckboxItem
+
+
+def _categorical_counts(
+    item: _Choice, answers: list[_Answer]
+) -> tuple[list[CategoryCount], int, int]:
+    """Count answers against the authored options, keeping the authored order.
+
+    Every option gets a bar even at zero -- "nobody picked this" is a result.
+
+    An answer is placed by *position* in the option list the respondent saw,
+    not by its text. The same item asked in two languages offers the same
+    choices translated, so "Female" and "Kvinde" are one bar, not two -- and
+    without this every non-default-language answer would land in the write-in
+    tail. Position is only trusted while the snapshot has as many options as
+    the authored item: a different length means the item was edited between
+    the two and the positions no longer line up, so those answers fall back to
+    matching on text.
+
+    Write-ins have no natural bound: a conversational interview can put a
+    distinct wording on nearly every respondent, which buries the authored
+    options under a hundred one-answer bars. Only the most common ones are
+    returned; the tail is reported as a pair of counts for the caller to
+    summarise.
+
+    Returns `(counts, hidden_values, hidden_answers)`.
+    """
+    options = item.options
+    authored = index_options(options)
+    counts = [0] * len(options)
+    by_language: list[Counter[str]] = [Counter() for _ in options]
+    other: dict[str, _OtherEntry] = {}
+
+    for answer in answers:
+        snapshot = (
+            index_options(answer.options)
+            if answer.options and len(answer.options) == len(options)
+            else None
+        )
+
+        # What was chosen is read with the item the respondent saw: their
+        # answer is made of its options, in their language. The authored item
+        # stands in where there is no snapshot, or it was another kind of item.
+        seen = answer.item if isinstance(answer.item, type(item)) else item
+        for value in seen.chosen_options(answer.content):
+            normalized = normalize_answer(value)
+            if not normalized:
+                continue
+
+            position = None
+            if snapshot is not None:
+                position = snapshot.get(normalized)
+            if position is None:
+                position = authored.get(normalized)
+
+            if position is not None:
+                counts[position] += 1
+                by_language[position][answer.language] += 1
+                continue
+
+            entry = other.setdefault(normalized, _OtherEntry(value.strip()))
+            entry.count += 1
+            entry.by_language[answer.language] += 1
+
+    ranked = sorted(other.values(), key=lambda entry: (-entry.count, entry.label))
+    shown, hidden = ranked[:MAX_OTHER_CATEGORIES], ranked[MAX_OTHER_CATEGORIES:]
+
+    bars = [
+        CategoryCount(
+            label=option,
+            count=counts[position],
+            by_language=dict(by_language[position]),
+        )
+        for position, option in enumerate(options)
+    ] + [
+        CategoryCount(
+            label=entry.label,
+            count=entry.count,
+            is_other=True,
+            by_language=dict(entry.by_language),
+        )
+        for entry in shown
+    ]
+
+    return bars, len(hidden), sum(entry.count for entry in hidden)
+
+
+def _grid_rows(
+    item: LikertGridItem, answers: list[_Answer]
+) -> list[GridRowDistribution]:
+    """Each authored row's ratings, counted like a Likert item of its own.
+
+    Rows are matched by id, so a row reworded or translated since is still
+    the same row; a rating is placed on the scale by position in the snapshot
+    the respondent saw, as `_categorical_counts` does for any choice.
+    """
+    by_row: dict[UUID, list[_Answer]] = {row.id: [] for row in item.rows}
+    for answer in answers:
+        seen = answer.item if isinstance(answer.item, LikertGridItem) else item
+        for row_id, rating in seen.parse_answer(answer.content).items():
+            if row_id in by_row:
+                by_row[row_id].append(
+                    _Answer(
+                        content=rating, language=answer.language, options=seen.options
+                    )
+                )
+    return [
+        GridRowDistribution(
+            id=row.id,
+            label=row.text,
+            counts=_categorical_counts(
+                LikertItem(options=item.options), by_row[row.id]
+            )[0],
+            n_answered=len(by_row[row.id]),
+        )
+        for row in item.rows
+    ]
+
+
+def _ranking_options(
+    item: RankingItem, answers: list[_Answer]
+) -> list[RankingOptionDistribution]:
+    """Each authored option's ranks, best ranked first.
+
+    A ranked option is placed by its position in the snapshot the respondent
+    saw, as `_categorical_counts` does for any choice: that is what counts the
+    same option as one across languages. A snapshot of another length (the
+    options were edited) falls back to matching the text against the
+    authored options; an option matching neither is left out.
+    """
+    ranks = item.most
+    authored = index_options(item.options)
+    counts = [[0] * ranks for _ in item.options]
+    by_language: list[list[Counter[str]]] = [
+        [Counter() for _ in range(ranks)] for _ in item.options
+    ]
+
+    for answer in answers:
+        seen = answer.item if isinstance(answer.item, RankingItem) else item
+        same_shape = len(seen.options) == len(item.options)
+        for rank, option in enumerate(seen.parse_answer(answer.content)[:ranks]):
+            position = (
+                seen.options.index(option)
+                if same_shape
+                else authored.get(normalize_answer(option))
+            )
+            if position is None:
+                continue
+            counts[position][rank] += 1
+            by_language[position][rank][answer.language] += 1
+
+    options = []
+    for position, label in enumerate(item.options):
+        n_ranked = sum(counts[position])
+        options.append(
+            RankingOptionDistribution(
+                position=position,
+                label=label,
+                counts=[
+                    CategoryCount(
+                        label=str(rank + 1),
+                        count=count,
+                        by_language=dict(by_language[position][rank]),
+                    )
+                    for rank, count in enumerate(counts[position])
+                ],
+                n_ranked=n_ranked,
+                mean_rank=(
+                    sum((rank + 1) * n for rank, n in enumerate(counts[position]))
+                    / n_ranked
+                    if n_ranked
+                    else None
+                ),
+            )
+        )
+    return sorted(
+        options,
+        key=lambda option: (
+            option.mean_rank is None,
+            option.mean_rank or 0,
+            option.position,
+        ),
+    )
+
+
+def _list_entries(
+    item: ListItem, answers: list[_Answer]
+) -> tuple[list[CategoryCount], int, int, list[AnswerSample]]:
+    """The entries respondents commonly gave, and how many each answer held.
+
+    Entries are free text, so they are counted on their normalized form, the
+    first spelling seen shown; an entry repeated within one answer counts
+    once. Only the most common are returned, the tail reported as a pair of
+    counts the way `_categorical_counts` reports write-ins.
+
+    Returns `(counts, hidden_values, hidden_answers, entries_per_answer)`.
+    """
+    entries: dict[str, _OtherEntry] = {}
+    sizes: list[AnswerSample] = []
+    for answer in answers:
+        given = item.parse_answer(answer.content)
+        sizes.append(AnswerSample(value=float(len(given)), language=answer.language))
+        for normalized, value in {
+            normalize_answer(e): e for e in reversed(given)
+        }.items():
+            entry = entries.setdefault(normalized, _OtherEntry(value.strip()))
+            entry.count += 1
+            entry.by_language[answer.language] += 1
+
+    ranked = sorted(entries.values(), key=lambda entry: (-entry.count, entry.label))
+    shown, hidden = ranked[:MAX_LIST_ENTRIES], ranked[MAX_LIST_ENTRIES:]
+    counts = [
+        CategoryCount(
+            label=entry.label, count=entry.count, by_language=dict(entry.by_language)
+        )
+        for entry in shown
+    ]
+    return counts, len(hidden), sum(entry.count for entry in hidden), sizes
+
+
+def _temporal_counts(answers: list[_Answer], item: SurveyItem) -> list[CategoryCount]:
+    """Bin date/datetime answers by day and time answers by hour.
+
+    Zero-filled across the whole range for the same reason the numeric bars
+    are: a bar per *answered* day puts a week's gap and a day's gap the same
+    distance apart. A range too long to draw a bar per day falls back to a bar
+    per month rather than to uneven spacing.
+    """
+    buckets: dict[str, Counter[str]] = defaultdict(Counter)
+
+    if isinstance(item, TimeItem):
+        for answer in answers:
+            try:
+                hour = datetime.time.fromisoformat(answer.content).hour
+            except ValueError:
+                continue
+            buckets[f"{hour:02d}:00"][answer.language] += 1
+
+        if not buckets:
+            return []
+
+        # A clock is a fixed range whatever was answered, so all of it is
+        # drawn: "nobody answered at night" is part of the distribution.
+        labels = [f"{hour:02d}:00" for hour in range(24)]
+        return _fill(labels, buckets)
+
+    days: list[tuple[datetime.date, str]] = []
+    for answer in answers:
+        try:
+            if isinstance(item, DatetimeItem):
+                day = datetime.datetime.fromisoformat(answer.content).date()
+            else:
+                day = datetime.date.fromisoformat(answer.content)
+        except ValueError:
+            # An answer that no longer parses (the item's type was changed
+            # after these interviews ran) is not a date; leaving it out beats
+            # inventing a bucket for it.
+            continue
+        days.append((day, answer.language))
+
+    if not days:
+        return []
+
+    first, last = min(day for day, _ in days), max(day for day, _ in days)
+
+    if (last - first).days + 1 <= MAX_TEMPORAL_DAYS:
+        for day, language in days:
+            buckets[day.isoformat()][language] += 1
+        labels = [
+            (first + datetime.timedelta(days=offset)).isoformat()
+            for offset in range((last - first).days + 1)
+        ]
+    else:
+        for day, language in days:
+            buckets[f"{day.year:04d}-{day.month:02d}"][language] += 1
+        labels = _month_range(first, last)
+
+    return _fill(labels, buckets)
+
+
+def _fill(labels: list[str], buckets: dict[str, Counter[str]]) -> list[CategoryCount]:
+    """One bar per label, including the labels nothing landed on."""
+    return [
+        CategoryCount(
+            label=label,
+            count=sum(buckets[label].values()),
+            by_language=dict(buckets[label]),
+        )
+        for label in labels
+    ]
+
+
+def _month_range(first: datetime.date, last: datetime.date) -> list[str]:
+    """Every `YYYY-MM` from `first` to `last` inclusive."""
+    labels = []
+    year, month = first.year, first.month
+    while (year, month) <= (last.year, last.month):
+        labels.append(f"{year:04d}-{month:02d}")
+        year, month = (year + 1, 1) if month == 12 else (year, month + 1)
+    return labels
+
+
+def _build_distribution(
+    section: int,
+    main_question: int,
+    question: str,
+    item: SurveyItem | None,
+    conditions: list[Condition],
+    collected: _Collected,
+    firings: dict[UUID, _Firings],
+) -> ItemDistribution:
+    answers = collected.answers
+    kind = DistributionKind.TEXT
+    counts: list[CategoryCount] = []
+    buckets: list[DistributionBucket] = []
+    samples: list[AnswerSample] = []
+    rows: list[GridRowDistribution] = []
+    ranking: list[RankingOptionDistribution] = []
+    stats: NumericStats | None = None
+    hidden_values = 0
+    hidden_answers = 0
+
+    def numeric(values: list[AnswerSample]) -> None:
+        nonlocal buckets, samples, stats
+        if not values:
+            return
+        buckets, stats = _numeric_distribution(values)
+        # Both are returned when there are few answers: the page draws the
+        # samples and keeps the buckets as the fallback for a chart that would
+        # rather bin them.
+        if len(values) <= MAX_SAMPLE_ANSWERS:
+            samples = values
+
+    match item:
+        case RadioItem() | LikertItem() | CheckboxItem():
+            kind = DistributionKind.CATEGORICAL
+            counts, hidden_values, hidden_answers = _categorical_counts(item, answers)
+
+        case LikertGridItem():
+            kind = DistributionKind.GRID
+            rows = _grid_rows(item, answers)
+
+        case RankingItem():
+            kind = DistributionKind.RANKING
+            ranking = _ranking_options(item, answers)
+
+        case ListItem():
+            kind = DistributionKind.LIST
+            counts, hidden_values, hidden_answers, sizes = _list_entries(item, answers)
+            if sizes:
+                _, stats = _numeric_distribution(sizes)
+
+        case SliderItem() | NumberItem():
+            kind = DistributionKind.NUMERIC
+            parsed: list[AnswerSample] = []
+            for answer in answers:
+                try:
+                    parsed.append(
+                        AnswerSample(
+                            value=float(answer.content), language=answer.language
+                        )
+                    )
+                except ValueError:
+                    continue
+            numeric(parsed)
+
+        case DateItem() | DatetimeItem() | TimeItem():
+            kind = DistributionKind.TEMPORAL
+            counts = _temporal_counts(answers, item)
+
+        case _:
+            # No survey item: the answer is free text, and what is worth
+            # plotting about it is how much of it there was.
+            kind = DistributionKind.TEXT
+            numeric(
+                [
+                    AnswerSample(
+                        value=float(len(answer.content.split())),
+                        language=answer.language,
+                    )
+                    for answer in answers
+                ]
+            )
+
+    return ItemDistribution(
+        section=section,
+        main_question=main_question,
+        question=question,
+        kind=kind,
+        item=item,
+        conditions=conditions,
+        n_asked=collected.n_asked,
+        n_answered=len(answers),
+        n_skipped=collected.n_skipped,
+        n_not_asked_by_condition=collected.n_not_asked_by_condition,
+        condition_firings=_condition_counts(conditions, firings),
+        counts=counts,
+        buckets=buckets,
+        stats=stats,
+        samples=samples,
+        n_other_hidden=hidden_values,
+        n_other_hidden_count=hidden_answers,
+        rows=rows,
+        ranking=ranking,
+    )
+
+
+def _condition_counts(
+    conditions: list[Condition], firings: dict[UUID, _Firings]
+) -> list[ConditionFirings]:
+    """The counts for each of a question's conditions, in the guide's order."""
+    return [
+        ConditionFirings(
+            condition_id=condition.id,
+            n_evaluated=firings.get(condition.id, _Firings(0, 0)).evaluated,
+            n_fired=firings.get(condition.id, _Firings(0, 0)).fired,
+        )
+        for condition in conditions
+    ]
+
+
+def _condition_firings(session, project_id: UUID4, interviews) -> dict[UUID, _Firings]:
+    """How often each condition was evaluated and met, across the cohort, by
+    condition id.
+
+    Read off the task the interview writes for every evaluation: its content
+    is the condition evaluated, id included, and its response the verdict.
+    """
+    rows = session.execute(
+        select(TaskTable.content, TaskTable.response)
+        .join(interviews, interviews.c.id == TaskTable.interview_id)
+        .where(
+            TaskTable.project_id == project_id,
+            TaskTable.task == CONDITION_TASK,
+        )
+    ).all()
+
+    tally: dict[UUID, list[int]] = defaultdict(lambda: [0, 0])
+
+    for row in rows:
+        try:
+            condition_id = UUID(json.loads(row.content)["id"])
+        except (TypeError, ValueError, KeyError):
+            # An evaluation the migration could not tie to a condition.
+            continue
+
+        counts = tally[condition_id]
+        counts[0] += 1
+        if row.response == CONDITION_FIRED:
+            counts[1] += 1
+
+    return {
+        key: _Firings(evaluated=n, fired=fired) for key, (n, fired) in tally.items()
+    }
+
+
+def item_distributions(
+    session: Session, project_id: UUID4, params: ItemDistributionParams
+) -> ItemDistributions:
+    """The distribution of answers to every question of the guide, over the
+    interviews `params` selects."""
+    interview_conditions = [
+        InterviewTable.project_id == project_id,
+        InterviewTable.type.in_(params.interview_types),
+    ]
+
+    # Offered by the filter UI, so it must not itself be narrowed by the
+    # language filter -- otherwise picking one language hides all the others.
+    available_languages = [
+        language
+        for language in session.execute(
+            select(InterviewTable.language)
+            .distinct()
+            .where(*interview_conditions)
+            .order_by(InterviewTable.language)
+        ).scalars()
+        if language
+    ]
+
+    if params.languages:
+        interview_conditions.append(InterviewTable.language.in_(params.languages))
+    if params.completed_only:
+        interview_conditions.append(InterviewTable.status == InterviewStatus.COMPLETED)
+
+    # Deduplication is applied here and nowhere else: every count below is
+    # derived from this CTE, so dropping a repeat visit drops it from the
+    # asked/answered totals, the per-option tallies and the condition firings
+    # in one move. Shared with the monitoring page so the two agree about who
+    # the cohort is.
+    interviews = interview_cohort(
+        (
+            InterviewTable.id.label("id"),
+            InterviewTable.language.label("language"),
+        ),
+        interview_conditions,
+        deduplicate_by_pid=params.deduplicate_by_pid,
+    )
+
+    total_interviews = (
+        session.execute(select(func.count()).select_from(interviews)).scalar_one() or 0
+    )
+
+    # One pass over the cohort's question-level messages. Questions and answers
+    # are fetched together and paired in Python rather than by a self-join:
+    # both sides are needed in full anyway (the answers to count, the questions
+    # to count how often each was asked), and the JSONB `survey_item` only ever
+    # decodes once this way.
+    rows = session.execute(
+        select(
+            MessageTable.interview_id,
+            MessageTable.message_id,
+            MessageTable.role,
+            MessageTable.content,
+            MessageTable.message_type,
+            MessageTable.section,
+            MessageTable.main_question,
+            MessageTable.survey_item,
+            MessageTable.skipped_by_condition,
+            MessageTable.question_id,
+            interviews.c.language,
+        )
+        .join(interviews, interviews.c.id == MessageTable.interview_id)
+        .where(
+            MessageTable.project_id == project_id,
+            or_(
+                # The question: an authored main question. Probes
+                # (`sub_question > 0`), the introduction, the outro and
+                # statements the respondent cannot answer are excluded. A
+                # question a condition skipped past *is* fetched -- it was
+                # never put to the respondent, so it has no answer, but how
+                # often a gate closed is exactly what the condition on the card
+                # is read against.
+                and_(*main_question_conditions(MessageTable)),
+                # Every answer, unfiltered: which ones are answers to a main
+                # question is decided by the `message_id + 1` pairing below.
+                MessageTable.role == MessageRole.USER,
+            ),
+        )
+    ).all()
+
+    # Indexed first, because a question is paired with the answer that follows
+    # it and the rows arrive in no guaranteed order.
+    answers_by_position: dict[tuple[UUID4, int], tuple[str, MessageType]] = {
+        (row.interview_id, row.message_id): (row.content, row.message_type)
+        for row in rows
+        if row.role == MessageRole.USER
+    }
+
+    # The current draft, for the questions' wording and the sections' labels,
+    # and the guide every question is placed in. A message's indices are its
+    # place in *its* interview's copy of the guide, which a shuffle reorders
+    # and an edit between versions moves; the question's id, stored on the
+    # row, says which question it was, and `project_places` where that
+    # question stands now -- after the guide's sections, if it is no longer
+    # in it.
+    default_guide = render_default_guide(session, project_id)
+    places = project_places(session, project_id, default_guide)
+
+    # By question while counting; by place only for the response.
+    by_question: dict[UUID, _Collected] = defaultdict(_Collected)
+
+    for row in rows:
+        # A question message with no id answers no question of the guide.
+        if row.role != MessageRole.ASSISTANT or row.question_id is None:
+            continue
+        bucket = by_question[row.question_id]
+
+        if row.skipped_by_condition:
+            # Written to the transcript so the guide's shape survives there,
+            # but never shown to the respondent: it is not an asking, and the
+            # message that follows it is the *next* question's, not an answer
+            # to this one.
+            bucket.n_not_asked_by_condition += 1
+            continue
+
+        bucket.n_asked += 1
+        if bucket.observed_question is None:
+            bucket.observed_question = row.content
+        if bucket.observed_item is None:
+            bucket.observed_item = row.survey_item
+
+        answer = answers_by_position.get((row.interview_id, row.message_id + 1))
+        if answer is None:
+            # Asked but never answered: the respondent dropped out here.
+            continue
+
+        content, message_type = answer
+        if not is_answer(content, message_type):
+            bucket.n_skipped += 1
+        else:
+            # The snapshot is taken off the *question* message, so the options
+            # travelling with the answer are the ones this respondent actually
+            # saw, in the language their interview ran in.
+            bucket.answers.append(
+                _Answer(
+                    content=content,
+                    language=row.language or "",
+                    options=getattr(row.survey_item, "options", None),
+                    item=row.survey_item,
+                )
+            )
+
+    # Zero-fill from the project's default localization, so a question nobody
+    # reached still gets a (empty) chart and the sections can be labelled.
+    sections: list[GuideSection] = []
+    authored: dict[
+        Coordinate, tuple[str, SurveyItem | None, bool, list[Condition]]
+    ] = {}
+
+    if default_guide is not None:
+        for section_idx, section in enumerate(default_guide.question_sections):
+            sections.append(
+                GuideSection(section=section_idx, description=section.description)
+            )
+            for question_idx, question in enumerate(section.questions):
+                # A statement (`can_answer` false) is kept rather than skipped.
+                # It has no answers to distribute -- the query above filters it
+                # out -- but it is part of what the respondent was read, and a
+                # guide that shows only its answerable half misrepresents the
+                # interview.
+                authored[(section_idx, question_idx)] = (
+                    question.main_question,
+                    question.survey_item,
+                    question.can_answer,
+                    question.conditions,
+                )
+
+    firings = _condition_firings(session, project_id, interviews)
+
+    collected = {places.of(key): bucket for key, bucket in by_question.items()}
+
+    # Union, not replacement: the guide above is the current editable draft,
+    # while these interviews ran against per-interview snapshots taken when
+    # they were created. Answers to a question the draft no longer has are
+    # still answers, and are carried on their observed wording and item, in a
+    # section of their own after the guide's.
+    ordered_keys = list(authored)
+    for key in sorted(collected):
+        if key not in authored:
+            ordered_keys.append(key)
+    trailing = places.removed_section
+    if any(section >= trailing for section, _ in collected):
+        sections.append(
+            GuideSection(section=trailing, description=NO_LONGER_IN_THE_GUIDE)
+        )
+
+    items: list[ItemDistribution] = []
+    for section_idx, question_idx in ordered_keys:
+        bucket = collected.get((section_idx, question_idx), _Collected())
+        question, item, answerable, conditions = authored.get(
+            (section_idx, question_idx),
+            # A question the draft no longer has: its conditions went with it,
+            # so the card states no rule rather than an outdated one.
+            (bucket.observed_question or "", bucket.observed_item, True, []),
+        )
+        if not answerable:
+            items.append(
+                ItemDistribution(
+                    section=section_idx,
+                    main_question=question_idx,
+                    question=question,
+                    kind=DistributionKind.STATEMENT,
+                    item=None,
+                    conditions=conditions,
+                    n_asked=0,
+                    n_answered=0,
+                    n_skipped=0,
+                    n_not_asked_by_condition=bucket.n_not_asked_by_condition,
+                    condition_firings=_condition_counts(conditions, firings),
+                    counts=[],
+                    buckets=[],
+                    stats=None,
+                )
+            )
+            continue
+        items.append(
+            _build_distribution(
+                section_idx, question_idx, question, item, conditions, bucket, firings
+            )
+        )
+
+    return ItemDistributions(
+        sections=sections,
+        items=items,
+        languages=available_languages,
+        total_interviews=total_interviews,
+    )

@@ -6,7 +6,7 @@ import json
 import uuid
 
 from ainterviewer.interview_guides import GridRow, LikertGridItem
-from app.api.dashboard.analysis.report import _Answer, _grid_rows
+from app.services.analysis.report import _Answer, _grid_rows
 
 SCALE = ["Very dissatisfied", "Dissatisfied", "Neutral", "Satisfied"]
 ROWS = [

@@ -22,8 +22,6 @@ from ainterviewer.interview_guides import (
 from ainterviewer.interview_guides.survey_items import RadioItem
 from ainterviewer.types import MessageRole
 from app.api.dashboard.analysis.embeddings import survey_facets
-from app.api.dashboard.analysis.report import get_project_item_distributions
-from app.db.crud import InterviewDataBase
 from app.db.repositories.project import render_default_guide
 from app.db.search.places import NO_LONGER_IN_THE_GUIDE, guide_places, project_places
 from app.db.search.survey_answers import (
@@ -35,6 +33,7 @@ from app.db.search.survey_answers import (
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import InterviewTable, MessageTable, ProjectContentTable
 from app.schemas.monitoring import ItemDistributionParams
+from app.services.analysis.report import item_distributions
 from app.types import InterviewType
 from tests.helpers import create_schema
 
@@ -225,13 +224,7 @@ def test_the_report_counts_answers_under_their_question(session):
     _interview(session, _shuffled(session), ["Bus", "Male"])
     _interview(session, _with_removed(session), ["Female", "Dog"])
 
-    report = get_project_item_distributions(
-        PROJECT,
-        InterviewDataBase(session),
-        None,  # ty: ignore[invalid-argument-type]
-        None,  # ty: ignore[invalid-argument-type]
-        ItemDistributionParams(),
-    )
+    report = item_distributions(session, PROJECT, ItemDistributionParams())
 
     by_place = {(item.section, item.main_question): item for item in report.items}
     assert set(by_place) == {(0, 0), (0, 1), (1, 0)}

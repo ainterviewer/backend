@@ -6,7 +6,7 @@ snapshot, so a translated option lands on the authored one.
 """
 
 from ainterviewer.interview_guides.survey_items import CheckboxItem, RadioItem
-from app.api.dashboard.analysis.report import _Answer, _categorical_counts
+from app.services.analysis.report import _Answer, _categorical_counts
 
 AUTHORED = CheckboxItem(options=["Yes, often", "No"], with_other=True)
 DANISH = CheckboxItem(options=["Ja, ofte", "Nej"], with_other=True)
