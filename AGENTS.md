@@ -70,6 +70,15 @@ The codebase follows a clean layered architecture with clear separation of conce
 API Layer (app/api) → Services (app/services) → Repository Pattern (app/db) → ORM (tables.py) → Database
 ```
 
+The analysis routes (`app/api/dashboard/analysis/`) are thin: they take the
+parameters, check access and shape the response. What they compute is in
+`app/services/analysis/` -- the cohort and its pid dedup (`cohort.py`), the
+report's distributions, the monitoring statistics, Explore's filter parsing
+(`filters.py`), facets, result cards (`hits.py`) and cluster-map groups -- as
+functions of a session or `InterviewDataBase`, never of a request. The
+embedding *pipeline* (client, queue, worker, backfill, clustering) stays in
+`app/services/embeddings/`.
+
 ### Core Components
 
 **1. API Layer (`app/api/`)**

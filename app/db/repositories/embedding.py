@@ -1383,8 +1383,9 @@ class EmbeddingRepository(BaseRepository):
         `filters` should already have its code terms pruned
         (`without_code_terms`). Counted with them, choosing one code would take
         every other badge to zero and leave the reader inside a selection they
-        can no longer see out of -- the rule `_facet_cohorts` keeps for the
-        survey items, for the same reason.
+        can no longer see out of -- the rule `_facet_cohorts`
+        (`app/services/analysis/facets.py`) keeps for the survey items, for the
+        same reason.
 
         A coding on the interviewer's turn counts for the chunk that answers
         it, which is what a bare `code:x` reaches: the term's default scope is

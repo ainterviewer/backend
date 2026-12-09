@@ -230,8 +230,8 @@ def without_code_terms(node: Node) -> Node | None:
     What the code facets are counted under: every other filter still applies,
     but a code term must not, or activating `code:stress` would take every
     other code's badge to zero and leave the reader inside a selection they
-    can no longer see out of -- the same rule `_facet_cohorts` keeps for
-    survey items.
+    can no longer see out of -- the same rule `_facet_cohorts`
+    (`app/services/analysis/facets.py`) keeps for survey items.
 
     The leaves are *pruned*, never replaced by a true condition. Substitution
     breaks under negation: `-code:stress` would become `NOT True`, which is

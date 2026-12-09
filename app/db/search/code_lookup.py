@@ -11,8 +11,8 @@ naming the name rather than a 500 or, worse, a filter that quietly matches
 nothing. The repository resolves to build the SQL. Neither owns it, so neither
 imports the other.
 
-Resolving twice per request is deliberate, for the reason `_checked_keyword`
-gives about parsing twice: a caller that never touches the endpoint -- a
+Resolving twice per request is deliberate, for the reason `checked_keyword`
+(`app/services/analysis/filters.py`) gives about parsing twice: a caller that never touches the endpoint -- a
 script, a test -- gets the same language and the same errors, and the cost is a
 single query over a codebook-sized table next to a scan of the whole corpus.
 """
