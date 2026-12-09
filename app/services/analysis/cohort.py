@@ -12,7 +12,7 @@ from sqlalchemy.sql import ColumnElement
 
 from ainterviewer.types import InterviewStatus
 
-from ....db.tables import InterviewTable, ParticipantTable, ProjectParticipantTable
+from ...db.tables import InterviewTable, ParticipantTable, ProjectParticipantTable
 
 
 def interview_cohort(

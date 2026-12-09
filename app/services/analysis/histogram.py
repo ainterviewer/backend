@@ -11,7 +11,7 @@ import math
 from collections.abc import Sequence
 from typing import NamedTuple
 
-from ....schemas.monitoring import HistogramBucket
+from ...schemas.monitoring import HistogramBucket
 
 
 class ValueCount(NamedTuple):

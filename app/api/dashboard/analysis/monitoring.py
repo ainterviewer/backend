@@ -26,8 +26,8 @@ from ....schemas.monitoring import (
     MonitoringParams,
     MonitoringStats,
 )
-from .cohort import interview_cohort
-from .histogram import (
+from ....services.analysis.cohort import interview_cohort
+from ....services.analysis.histogram import (
     ValueCount,
     compute_histogram_buckets,
     compute_log_histogram_buckets,

@@ -69,9 +69,9 @@ from ....schemas.monitoring import (
     NumericStats,
     RankingOptionDistribution,
 )
+from ....services.analysis.cohort import interview_cohort
+from ....services.analysis.histogram import compute_histogram_buckets
 from ....types import PreviewFeature
-from .cohort import interview_cohort
-from .histogram import compute_histogram_buckets
 
 # The report page is a preview feature; see `require_preview`.
 router = APIRouter(
