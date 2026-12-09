@@ -43,6 +43,7 @@ from ...schemas.embeddings import (
 )
 from ...types import EmbeddingTask, InterviewType, TurnRole
 from ..search.code_lookup import CodeIndex
+from ..search.interviews import interview_conditions
 from ..search.keyword_query import (
     MARKUP_PATTERN,
     CodeTerm,
@@ -1040,21 +1041,17 @@ class EmbeddingRepository(BaseRepository):
         Browsing and scanning both narrow by this one select, so they cannot
         drift on what "completed, Danish, not a test run" means.
         """
-        conditions = [InterviewTable.project_id == project_id]
+        conditions = interview_conditions(
+            project_id,
+            statuses=None if filters.status is None else [filters.status],
+            languages=filters.languages or None,
+            created_from=filters.created_after,
+            created_to=filters.created_before,
+            participant_id=filters.participant_id,
+            interview_ids=filters.interview_ids,
+        )
         if not filters.include_synthetic:
             conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
-        if filters.status is not None:
-            conditions.append(InterviewTable.status == filters.status)
-        if filters.participant_id is not None:
-            conditions.append(InterviewTable.participant_id == filters.participant_id)
-        if filters.created_after is not None:
-            conditions.append(InterviewTable.created_at >= filters.created_after)
-        if filters.created_before is not None:
-            conditions.append(InterviewTable.created_at <= filters.created_before)
-        if filters.languages:
-            conditions.append(InterviewTable.language.in_(filters.languages))
-        if filters.interview_ids is not None:
-            conditions.append(InterviewTable.id.in_(filters.interview_ids))
         conditions.extend(self._survey_conditions(project_id, filters))
         return select(InterviewTable.id).where(*conditions)
 
