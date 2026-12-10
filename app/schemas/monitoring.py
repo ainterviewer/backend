@@ -16,8 +16,9 @@ from ..types import InterviewType
 from .common import Schema
 
 
-class CohortParams(Schema):
-    """Which of a project's interviews an analysis view counts."""
+class MonitoringParams(Schema):
+    """Which of a project's interviews the monitoring page counts. (The
+    analysis views count over an analysis sample instead.)"""
 
     interview_types: list[InterviewType] = Field(
         default_factory=lambda: [InterviewType.DISTRIBUTED]
@@ -29,20 +30,8 @@ class CohortParams(Schema):
         ),
     )
 
-
-class MonitoringParams(CohortParams):
     start_date: datetime.datetime | None = None
     end_date: datetime.datetime | None = None
-
-
-class ItemDistributionParams(CohortParams):
-    languages: list[str] | None = Field(
-        default=None,
-        description="Restrict to interviews conducted in these languages",
-    )
-    completed_only: bool = Field(
-        default=False, description="Count only interviews that reached the end"
-    )
 
 
 class HistogramBucket(Schema):
@@ -385,9 +374,10 @@ class ItemDistributions(Schema):
 
     sections: list[GuideSection]
     items: list[ItemDistribution]
-    # Every language the project has interviews in, regardless of the language
-    # filter applied to this response, so the filter can offer all of them.
+    # Every language the project has interviews in, sample or not, sorted:
+    # what a chart's language colours are assigned by, so a language keeps
+    # its colour from one sample to the next.
     languages: list[str]
-    # Interviews in the filtered cohort. The denominator the answer rates are
-    # read against.
+    # Interviews in the sample. The denominator the answer rates are read
+    # against.
     total_interviews: int

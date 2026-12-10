@@ -28,7 +28,7 @@ from dataclasses import dataclass
 from typing import Any, NamedTuple, Protocol
 from uuid import UUID
 
-from sqlalchemy import Text, and_, cast, func, select
+from sqlalchemy import Select, Text, and_, cast, func, select
 from sqlalchemy.orm import Session, aliased
 from sqlalchemy.sql import ColumnElement
 
@@ -46,7 +46,6 @@ from ainterviewer.interview_guides.survey_items import (
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageRole, MessageType
 
-from ...types import InterviewType
 from ..tables import InterviewTable, MessageTable
 
 #: What the respondent's client submits for a question they declined. Stored
@@ -262,8 +261,7 @@ def answer_rows(
     session: Session,
     project_id: UUID,
     *,
-    interview_ids: Sequence[UUID] | None = None,
-    include_synthetic: bool = False,
+    interview_ids: Sequence[UUID] | Select | None = None,
 ) -> list[AnswerRow]:
     """Every answer given to a survey item, in message order, each carrying
     the id of the question it answers. A question message with no id answers
@@ -274,8 +272,8 @@ def answer_rows(
     it again (a restart, a replay on resume): the last such row is the answer
     left standing.
 
-    `interview_ids` narrows it to those interviews, synthetic tests included
-    when named.
+    `interview_ids` narrows it to those interviews -- a list, or a select of
+    ids such as an analysis sample's; None is every interview of the project.
 
     Questions a condition skipped past are left out: they were never put to
     the respondent, so the message that follows one is the *next* question's,
@@ -293,12 +291,12 @@ def answer_rows(
         question.skipped_by_condition.is_(False),
         *answer_conditions(answer),
     ]
-    if interview_ids is not None:
+    if isinstance(interview_ids, Select):
+        conditions.append(question.interview_id.in_(interview_ids))
+    elif interview_ids is not None:
         if not interview_ids:
             return []
         conditions.append(question.interview_id.in_(interview_ids))
-    elif not include_synthetic:
-        conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
 
     rows = session.execute(
         select(
@@ -440,7 +438,7 @@ def matching_interviews(
     project_id: UUID,
     survey: SurveyFilter,
     *,
-    include_synthetic: bool = False,
+    within: Select | None = None,
 ) -> set[UUID]:
     """The interviews whose answers satisfy every item of the filter.
 
@@ -451,7 +449,7 @@ def matching_interviews(
     position across languages and a date range be one filter rather than three
     dialects of SQL that have to agree on all of it.
     """
-    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
+    rows = answer_rows(session, project_id, interview_ids=within)
 
     by_question: dict[UUID, list[AnswerRow]] = {}
     for row in rows:

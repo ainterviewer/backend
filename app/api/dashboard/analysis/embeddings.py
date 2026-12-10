@@ -242,10 +242,9 @@ async def read_survey_facets(
 ) -> SurveyFacets:
     """What the cohort filter in the explore view is built from.
 
-    The *items and their options* come from the whole project, always: a filter
+    The *items and their options* come from the whole sample, always: a filter
     must never remove the control that would undo it, so an option nobody left
-    in view chose reads zero rather than disappearing, and the language filter
-    is offered from the whole corpus for the same reason.
+    in view chose reads zero rather than disappearing.
 
     The *counts* are of the cohort the view is currently showing -- the
     interview filters, and the selections made in the other survey items. A
@@ -269,7 +268,7 @@ async def read_survey_facets(
         survey_facets,
         db.session,
         project_id,
-        filters.include_synthetic,
+        filters.sample.ids if filters.sample else None,
         scope,
         filters.survey,
     )

@@ -33,7 +33,7 @@ from ainterviewer.interview_guides.localized import LocalizedInterviewGuide
 
 from ...db.crud import InterviewDataBase
 from ...db.repositories.sample import sample_rules
-from ...db.search.interviews import interview_conditions
+from ...db.search.interviews import InterviewScope, interview_conditions
 from ...db.search.survey_answers import (
     OptionValue,
     Range,
@@ -61,7 +61,6 @@ from ...schemas.samples import (
     StaleSurveyRule,
     SurveyRule,
 )
-from ...types import InterviewType
 from .cohort import interview_cohort
 from .facets import survey_facets
 
@@ -124,6 +123,18 @@ def survey_filter_by_id(
     return SurveyFilter(values=values, ranges=ranges), stale
 
 
+def _column_conditions(project_id: UUID, rules: SampleRules) -> list:
+    return interview_conditions(
+        project_id,
+        types=rules.interview_types,
+        statuses=rules.statuses,
+        languages=rules.languages,
+        created_from=rules.created_from,
+        created_to=rules.created_to,
+        versions=rules.versions,
+    )
+
+
 def matching(
     session: Session,
     project_id: UUID,
@@ -138,15 +149,7 @@ def matching(
     `survey=False` leaves the survey rules out, which is what the editor's
     facets are counted over: each item is exempt from its own selection.
     """
-    conditions = interview_conditions(
-        project_id,
-        types=rules.interview_types,
-        statuses=rules.statuses,
-        languages=rules.languages,
-        created_from=rules.created_from,
-        created_to=rules.created_to,
-        versions=rules.versions,
-    )
+    conditions = _column_conditions(project_id, rules)
     if survey:
         parsed, _ = survey_filter_by_id(rules.survey, guide)
         if parsed is not None:
@@ -154,7 +157,7 @@ def matching(
                 session,
                 project_id,
                 parsed,
-                include_synthetic=InterviewType.SYNTHETIC_TEST in rules.interview_types,
+                within=select(InterviewTable.id).where(*conditions),
             )
             conditions.append(InterviewTable.id.in_(sorted(allowed)))
     cohort = interview_cohort(
@@ -189,6 +192,18 @@ def sample_interviews(
     )
     held = union(base, pinned_in).subquery("sample_held")
     return select(held.c.id).where(held.c.id.not_in(pinned_out))
+
+
+def sample_scope(
+    db: InterviewDataBase, project_id: UUID, sample_id: UUID
+) -> InterviewScope:
+    """The sample an analysis request names, resolved for composing into its
+    queries. A sample of another project is not found (404)."""
+    sample = db.samples.get(project_id, sample_id)
+    return InterviewScope(
+        key=(sample.id, sample.revision),
+        ids=sample_interviews(db.session, sample, db.projects.get_guide(project_id)),
+    )
 
 
 def count(session: Session, ids: Select) -> int:
@@ -253,10 +268,12 @@ def preview(
     )
     return SamplePreview(
         size=count(session, matching(session, project_id, rules, guide)),
+        # Items drawn from what the column rules allow, so the editor offers
+        # the answers of the interviews the sample could hold.
         facets=survey_facets(
             session,
             project_id,
-            InterviewType.SYNTHETIC_TEST in rules.interview_types,
+            select(InterviewTable.id).where(*_column_conditions(project_id, rules)),
             scope,
             parsed,
         ),

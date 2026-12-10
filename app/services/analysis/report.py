@@ -20,7 +20,7 @@ from typing import NamedTuple
 from uuid import UUID
 
 from pydantic import UUID4
-from sqlalchemy import and_, func, or_, select
+from sqlalchemy import Select, and_, func, or_, select
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import SurveyItem
@@ -38,7 +38,7 @@ from ainterviewer.interview_guides.survey_items import (
     SliderItem,
     TimeItem,
 )
-from ainterviewer.types import InterviewStatus, LanguageCode, MessageRole, MessageType
+from ainterviewer.types import LanguageCode, MessageRole, MessageType
 
 from ...db.repositories.project import render_default_guide
 from ...db.search.places import NO_LONGER_IN_THE_GUIDE, Coordinate, project_places
@@ -58,12 +58,10 @@ from ...schemas.monitoring import (
     GridRowDistribution,
     GuideSection,
     ItemDistribution,
-    ItemDistributionParams,
     ItemDistributions,
     NumericStats,
     RankingOptionDistribution,
 )
-from .cohort import interview_cohort
 from .histogram import compute_histogram_buckets
 
 # The task row the interview writes for every condition it evaluates.
@@ -677,45 +675,21 @@ def _condition_firings(session, project_id: UUID4, interviews) -> dict[UUID, _Fi
 
 
 def item_distributions(
-    session: Session, project_id: UUID4, params: ItemDistributionParams
+    session: Session, project_id: UUID4, sample: Select
 ) -> ItemDistributions:
     """The distribution of answers to every question of the guide, over the
-    interviews `params` selects."""
-    interview_conditions = [
-        InterviewTable.project_id == project_id,
-        InterviewTable.type.in_(params.interview_types),
-    ]
-
-    # Offered by the filter UI, so it must not itself be narrowed by the
-    # language filter -- otherwise picking one language hides all the others.
-    available_languages = [
-        language
-        for language in session.execute(
-            select(InterviewTable.language)
-            .distinct()
-            .where(*interview_conditions)
-            .order_by(InterviewTable.language)
-        ).scalars()
-        if language
-    ]
-
-    if params.languages:
-        interview_conditions.append(InterviewTable.language.in_(params.languages))
-    if params.completed_only:
-        interview_conditions.append(InterviewTable.status == InterviewStatus.COMPLETED)
-
-    # Deduplication is applied here and nowhere else: every count below is
-    # derived from this CTE, so dropping a repeat visit drops it from the
-    # asked/answered totals, the per-option tallies and the condition firings
-    # in one move. Shared with the monitoring page so the two agree about who
-    # the cohort is.
-    interviews = interview_cohort(
-        (
+    interviews of `sample` -- a select of interview ids, an analysis sample's
+    (`sample_interviews`)."""
+    # Every count below is derived from this CTE, so who the sample holds
+    # decides the asked/answered totals, the per-option tallies and the
+    # condition firings in one move.
+    interviews = (
+        select(
             InterviewTable.id.label("id"),
             InterviewTable.language.label("language"),
-        ),
-        interview_conditions,
-        deduplicate_by_pid=params.deduplicate_by_pid,
+        )
+        .where(InterviewTable.project_id == project_id, InterviewTable.id.in_(sample))
+        .cte("report_interviews")
     )
 
     total_interviews = (
@@ -901,9 +875,19 @@ def item_distributions(
             )
         )
 
+    languages = [
+        language
+        for language in session.execute(
+            select(InterviewTable.language)
+            .distinct()
+            .where(InterviewTable.project_id == project_id)
+            .order_by(InterviewTable.language)
+        ).scalars()
+        if language
+    ]
     return ItemDistributions(
         sections=sections,
         items=items,
-        languages=available_languages,
+        languages=languages,
         total_interviews=total_interviews,
     )

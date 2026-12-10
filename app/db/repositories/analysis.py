@@ -1,5 +1,5 @@
 from pydantic import UUID4
-from sqlalchemy import delete, distinct, exists, func, or_, select, update
+from sqlalchemy import Select, delete, distinct, exists, func, or_, select, update
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import aliased, joinedload, selectinload
 
@@ -358,14 +358,31 @@ class AnalysisRepository(BaseRepository):
         ).all()
         return {code_id: count for code_id, count in rows}
 
-    def count_codings_by_code(self, project_id: UUID4) -> dict[UUID4, int]:
-        """How many passages each code has been applied to.
+    def count_codings_by_code(
+        self, project_id: UUID4, interviews: Select
+    ) -> dict[UUID4, int]:
+        """How many passages each code has been applied to, in the interviews
+        of `interviews` (an analysis sample's ids).
 
         Only the code's own codings: a parent does not inherit its children's,
         because a passage coded `Cost` is not thereby coded `Barriers`. That is
         also why `GROUP` exists -- see `CodeKind`.
+
+        Not `_coding_counts`, which `save_codebook` checks against: whether a
+        code is in use is a question about the whole project, whatever sample
+        the reader is looking at.
         """
-        return self._coding_counts(project_id)
+        rows = self.session.execute(
+            select(CodingTable.code_id, func.count(CodingTable.id))
+            .join(CodeTable, CodeTable.id == CodingTable.code_id)
+            .join(MessageTable, MessageTable.id == CodingTable.message_id)
+            .where(
+                CodeTable.project_id == project_id,
+                MessageTable.interview_id.in_(interviews),
+            )
+            .group_by(CodingTable.code_id)
+        ).all()
+        return {code_id: count for code_id, count in rows}
 
     def _apply_search_filter(
         self,
@@ -426,6 +443,7 @@ class AnalysisRepository(BaseRepository):
     def count_filtered_messages(
         self,
         project_id: UUID4,
+        interviews: Select,
         code_ids: list[UUID4] | None = None,
         search_text: str | None = None,
         exact_match: bool = False,
@@ -433,7 +451,8 @@ class AnalysisRepository(BaseRepository):
         question_ids: set[UUID4] | None = None,
     ) -> int:
         statement = select(func.count(distinct(MessageTable.id))).where(
-            MessageTable.project_id == project_id
+            MessageTable.project_id == project_id,
+            MessageTable.interview_id.in_(interviews),
         )
 
         if code_ids is not None:
@@ -450,6 +469,7 @@ class AnalysisRepository(BaseRepository):
     def get_filtered_messages(
         self,
         project_id: UUID4,
+        interviews: Select,
         offset: int,
         limit: int,
         include_previous_on_user: bool = False,
@@ -459,7 +479,10 @@ class AnalysisRepository(BaseRepository):
         case_sensitive: bool = False,
         question_ids: set[UUID4] | None = None,
     ) -> list[MessagePublic]:
-        statement = select(MessageTable).where(MessageTable.project_id == project_id)
+        statement = select(MessageTable).where(
+            MessageTable.project_id == project_id,
+            MessageTable.interview_id.in_(interviews),
+        )
 
         if code_ids:
             statement = statement.join(MessageTable.codings).where(

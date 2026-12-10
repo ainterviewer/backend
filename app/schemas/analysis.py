@@ -68,6 +68,10 @@ class CodebookPublic(Schema):
 
 
 class FilteredMessagesRequest(Schema):
+    """The coding page's message list: the analysis sample it reads, narrowed
+    by codes, text and questions."""
+
+    sample_id: UUID4
     code_ids: list[UUID4] | None = None
     search_text: str | None = None
     exact_match: bool = False

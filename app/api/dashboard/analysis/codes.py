@@ -34,6 +34,7 @@ from ....schemas.analysis import (
 )
 from ....schemas.common import OffsetParams
 from ....schemas.interviews import MessagePublic
+from ....services.analysis.samples import sample_scope
 from ....types import PreviewFeature
 
 router = APIRouter()
@@ -91,14 +92,17 @@ async def save_codebook(
 @router.get(
     "/projects/{project_id}/analysis/codebook/counts", dependencies=_codebook_preview
 )
-async def get_code_counts(
+def get_code_counts(
     project_id: UUID4,
+    sample_id: UUID4,
     db: DBSession,
     jwt: UserToken,
     _: ProjectViewer,
 ) -> dict[UUID4, int]:
-    """How many passages carry each code. Codes with none are left out."""
-    return db.analysis.count_codings_by_code(project_id)
+    """How many passages carry each code, in the analysis sample `sample_id`.
+    Codes with none there are left out."""
+    sample = sample_scope(db, project_id, sample_id)
+    return db.analysis.count_codings_by_code(project_id, sample.ids)
 
 
 @router.get("/projects/{project_id}/messages/{message_id}/codings")
@@ -190,7 +194,7 @@ def _question_ids(
 
 
 @router.post("/analysis/{project_id}/messages/count", dependencies=_codebook_preview)
-async def get_filtered_messages_count(
+def get_filtered_messages_count(
     project_id: UUID4,
     filters: FilteredMessagesRequest,
     db: DBSession,
@@ -199,6 +203,7 @@ async def get_filtered_messages_count(
 ) -> int:
     return db.analysis.count_filtered_messages(
         project_id,
+        sample_scope(db, project_id, filters.sample_id).ids,
         code_ids=filters.code_ids,
         search_text=filters.search_text,
         exact_match=filters.exact_match,
@@ -208,7 +213,7 @@ async def get_filtered_messages_count(
 
 
 @router.post("/analysis/{project_id}/messages", dependencies=_codebook_preview)
-async def get_filtered_messages(
+def get_filtered_messages(
     project_id: UUID4,
     filters: FilteredMessagesRequest,
     db: DBSession,
@@ -218,6 +223,7 @@ async def get_filtered_messages(
 ) -> list[MessagePublic]:
     return db.analysis.get_filtered_messages(
         project_id,
+        sample_scope(db, project_id, filters.sample_id).ids,
         offset=page.offset,
         limit=page.limit,
         code_ids=filters.code_ids,

@@ -26,6 +26,7 @@ from ...db.search.survey_answers import (
 )
 from ...errors import AppError
 from ...schemas.embeddings import EmbeddingFilterParams
+from .samples import sample_scope
 
 
 class FilterError(AppError):
@@ -48,13 +49,9 @@ def parse_embedding_filters(
     places = db.projects.places(project_id)
     questions = parse_questions(params.question)
     return EmbeddingFilters(
-        interview_ids=params.interview_id,
+        sample=sample_scope(db, project_id, params.sample_id),
         languages=params.language,
         status=params.status,
-        participant_id=params.participant_id,
-        created_after=params.created_after,
-        created_before=params.created_before,
-        include_synthetic=params.include_synthetic,
         questions=None if questions is None else places.selection(questions),
         keyword=checked_keyword(params.keyword, db.session, project_id),
         keyword_scope=params.keyword_scope,

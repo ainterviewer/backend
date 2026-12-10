@@ -411,10 +411,12 @@ stored vector, so it costs no inference and works while the embedding server is
 down.
 
 **Filters are applied in SQL, before scoring** (`EmbeddingFilters`), which is
-the advantage an exact scan has over an ANN index: asking for 10 results from
-one participant returns 10 of theirs, not whichever of the global top 10 happen
-to be theirs. `candidates` in the response reports how many chunks were scored,
-so a client can tell "nothing matched" from "the filters left nothing to match".
+the advantage an exact scan has over an ANN index: asking for 10 Danish
+results returns 10 Danish ones, not whichever of the global top 10 happen to
+be. Every route that filters takes a required `sample_id` (see "Analysis
+samples"), and the other filters narrow within it. `candidates` in the
+response reports how many chunks were scored, so a client can tell "nothing
+matched" from "the filters left nothing to match".
 
 The same ordering matters more for clustering than for search: a filtered-out
 chunk is never *fitted*, so scoping to one language removes that dimension
@@ -530,6 +532,21 @@ routes under `/projects/{id}/analysis/samples`). Viewers read samples and
 editors define them. The routes open to holders of either the `codebook` or
 the `report` preview feature (`require_preview` takes several) and are closed
 to demo accounts.
+
+- **Every analysis view requires a `sample_id`**: Explore's filtering routes
+  (`EmbeddingFilterParams`), the report, the coding page's message lists
+  (`FilteredMessagesRequest`) and the codebook's counts. `sample_scope`
+  resolves it into an `InterviewScope` (the sample's interview-id select and
+  a cache key) that the queries compose; another project's sample is a 404.
+  Who is analysed is decided only there: the views' own interview filters
+  (Explore's `include_synthetic`, participant and date filters, the report's
+  types, languages, completed-only and dedup) were removed in its favour.
+  What stays narrows within the sample -- Explore's status, language, survey,
+  question, keyword and coding filters. Monitoring is not an analysis view
+  and keeps `MonitoringParams`.
+- **Whether a code is in use is still project-wide.** The codebook's counts
+  are within the sample, but `save_codebook`'s refusal to make a coded code a
+  group counts every coding (`_coding_counts`).
 
 - **Rules, pins, snapshot.** A sample holds (its snapshot if frozen, else
   what its `SampleRules` match now) + pinned in - pinned out. The rules

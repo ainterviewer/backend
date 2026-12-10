@@ -652,10 +652,14 @@ CoderJoin = Literal["and", "or"]
 class EmbeddingFilterParams(Schema):
     """The non-vector half of a search, as a reusable dependency.
 
+    `sample_id` names the analysis sample the view counts over, and is
+    required: who is analysed is decided there, once for every analysis view,
+    and everything below narrows within it.
+
     Filtering happens in SQL before anything is scored, so these narrow the
-    candidate set rather than the result list -- asking for 10 results from one
-    participant returns 10 of theirs, not whichever of the global top 10
-    happened to be theirs. For clustering the same is true of the reduction:
+    candidate set rather than the result list -- asking for 10 results in
+    Danish returns 10 Danish ones, not whichever of the global top 10
+    happened to be. For clustering the same is true of the reduction:
     filtered-out chunks are never fitted, so scoping to one language removes
     that dimension outright rather than subtracting its mean.
 
@@ -742,13 +746,9 @@ class EmbeddingFilterParams(Schema):
     than what was asked for.
     """
 
+    sample_id: UUID4
     language: list[LanguageFilter] | None = None
     status: InterviewStatus | None = None
-    participant_id: UUID4 | None = None
-    created_after: datetime | None = None
-    created_before: datetime | None = None
-    interview_id: list[UUID4] | None = None
-    include_synthetic: bool = False
     question: list[str] | None = None
     keyword: str | None = Field(default=None, max_length=2000)
     keyword_scope: Scope = "answer"

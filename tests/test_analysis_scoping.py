@@ -13,7 +13,7 @@ half -- that the role check is there at all.
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 
@@ -597,7 +597,9 @@ class TestCountingCodings:
         )
         apply(analysis, OURS, message(session, OURS), user(session), child)
 
-        assert analysis.count_codings_by_code(OURS) == {child: 1}
+        assert analysis.count_codings_by_code(OURS, select(InterviewTable.id)) == {
+            child: 1
+        }
 
 
 class TestWhoMayModifyACoding:

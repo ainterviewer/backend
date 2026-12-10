@@ -7,16 +7,31 @@ None does not narrow; an empty list narrows to nothing.
 """
 
 import datetime
-from collections.abc import Sequence
+from collections.abc import Hashable, Sequence
+from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import Select, select
 from sqlalchemy.sql import ColumnElement
 
 from ainterviewer.types import InterviewStatus
 
 from ...types import InterviewType
 from ..tables import InterviewTable, ProjectContentVersionTable
+
+
+@dataclass(frozen=True)
+class InterviewScope:
+    """A set of interviews, as a select of their ids, and a key naming it.
+
+    An analysis sample resolved for one request. The select is composed into
+    the queries that need it rather than run; `key` -- the sample's id and
+    revision -- is what a per-request cache of work done over the scope is
+    keyed on, since a select cannot be compared.
+    """
+
+    key: Hashable
+    ids: Select = field(compare=False, hash=False)
 
 
 def interview_conditions(
@@ -28,8 +43,6 @@ def interview_conditions(
     created_from: datetime.datetime | None = None,
     created_to: datetime.datetime | None = None,
     versions: Sequence[int] | None = None,
-    participant_id: UUID | None = None,
-    interview_ids: Sequence[UUID] | None = None,
 ) -> list[ColumnElement[bool]]:
     """The project's interviews that match every argument given.
 
@@ -56,8 +69,4 @@ def interview_conditions(
                 )
             )
         )
-    if participant_id is not None:
-        conditions.append(InterviewTable.participant_id == participant_id)
-    if interview_ids is not None:
-        conditions.append(InterviewTable.id.in_(interview_ids))
     return conditions

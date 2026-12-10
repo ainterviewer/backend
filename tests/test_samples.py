@@ -35,6 +35,8 @@ from app.db.repositories.sample import DEFAULT_SAMPLE_NAME
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
     AnalysisSampleTable,
+    CodeTable,
+    CodingTable,
     CollaboratorTable,
     InterviewTable,
     MessageTable,
@@ -121,6 +123,7 @@ class World:
         self,
         gender: str | None = None,
         age: str | None = None,
+        year: str | None = None,
         *,
         pid: str | None = None,
         project: uuid.UUID | None = None,
@@ -162,7 +165,9 @@ class World:
         self.session.add(interview)
         self.session.flush()
         position = 0
-        for question, (answer, item) in enumerate([(gender, GENDER), (age, AGE)]):
+        for question, (answer, item) in enumerate(
+            [(gender, GENDER), (age, AGE), (year, None)]
+        ):
             if answer is None:
                 continue
             ids = dict(
@@ -664,3 +669,130 @@ class TestRoutes:
             url(world), json={"name": "x", "rules": {"languages": ["DK"]}}
         )
         assert refused.status_code == 422
+
+
+@pytest.mark.usefixtures("api")
+class TestTheViewsCountOverTheSample:
+    """Every analysis view takes the sample and counts over it: one real
+    interview and one manual test, read through the default (distributed
+    only) and through a sample that takes tests too."""
+
+    @pytest.fixture
+    def setup(self, world):
+        viewer = client(
+            world.user("Viewer", CollaboratorRole.VIEWER), ["codebook", "report"]
+        )
+        real = world.interview("Female", "25", "Busy.")
+        test = world.interview("Male", "40", "Quiet.", type=InterviewType.MANUAL_TEST)
+        default = world.db.samples.get_default(world.project)
+        both = world.sample(
+            "With tests",
+            interview_types=[InterviewType.DISTRIBUTED, InterviewType.MANUAL_TEST],
+        )
+        return viewer, real, test, default.id, both.id
+
+    def test_explore_browses_the_sample(self, world, setup):
+        viewer, real, test, default, both = setup
+        path = f"/api/projects/{world.project}/analysis/embeddings/browse"
+
+        def interviews(sample):
+            response = viewer.get(
+                path, params={"sample_id": sample, "kind": "interview"}
+            )
+            assert response.status_code == 200
+            return {item["interview_id"] for item in response.json()["items"]}
+
+        assert interviews(default) == {str(real)}
+        assert interviews(both) == {str(real), str(test)}
+
+    def test_explore_s_filters_narrow_within_the_sample(self, world, setup):
+        viewer, _, test, _, both = setup
+        response = viewer.get(
+            f"/api/projects/{world.project}/analysis/embeddings/browse",
+            params={"sample_id": both, "kind": "interview", "survey": "0,0=option:1"},
+        )
+        assert [item["interview_id"] for item in response.json()["items"]] == [
+            str(test)
+        ]
+
+    def test_survey_facets_are_drawn_from_the_sample(self, world, setup):
+        viewer, _, _, default, _ = setup
+        response = viewer.get(
+            f"/api/projects/{world.project}/analysis/embeddings/survey-facets",
+            params={"sample_id": default},
+        )
+        [gender] = [
+            item for item in response.json()["items"] if item["main_question"] == 0
+        ]
+        assert [value["count"] for value in gender["values"]][:2] == [1, 0]
+
+    def test_the_report_counts_the_sample(self, world, setup):
+        viewer, _, _, default, both = setup
+        path = f"/api/report/projects/{world.project}/item-distributions"
+        for sample, expected in ((default, 1), (both, 2)):
+            report = viewer.get(path, params={"sample_id": sample}).json()
+            assert report["total_interviews"] == expected
+            # The project's, whatever the sample: what colours are assigned by.
+            assert report["languages"] == ["EN"]
+
+    def test_coding_lists_the_sample_s_messages(self, world, setup):
+        viewer, _, _, default, both = setup
+        path = f"/api/analysis/{world.project}/messages/count"
+        # Three questions and three answers an interview.
+        assert viewer.post(path, json={"sample_id": str(default)}).json() == 6
+        assert viewer.post(path, json={"sample_id": str(both)}).json() == 12
+
+    def test_codebook_counts_are_within_the_sample(self, world, setup):
+        viewer, real, test, default, both = setup
+        code = CodeTable(project_id=world.project, name="Cost")
+        world.session.add(code)
+        world.session.flush()
+        for interview in (real, test):
+            message = world.session.execute(
+                select(MessageTable.id).where(
+                    MessageTable.interview_id == interview,
+                    MessageTable.role == MessageRole.USER,
+                )
+            ).first()
+            assert message is not None
+            world.session.add(
+                CodingTable(code_id=code.id, message_id=message[0], user_id=world.owner)
+            )
+        world.session.commit()
+
+        path = f"/api/projects/{world.project}/analysis/codebook/counts"
+        assert viewer.get(path, params={"sample_id": default}).json() == {
+            str(code.id): 1
+        }
+        assert viewer.get(path, params={"sample_id": both}).json() == {str(code.id): 2}
+
+    def test_every_view_requires_a_sample(self, world, setup):
+        viewer = setup[0]
+        project = world.project
+        for response in (
+            viewer.get(f"/api/projects/{project}/analysis/embeddings/browse"),
+            viewer.get(f"/api/report/projects/{project}/item-distributions"),
+            viewer.get(f"/api/projects/{project}/analysis/codebook/counts"),
+            viewer.post(f"/api/analysis/{project}/messages/count", json={}),
+        ):
+            assert response.status_code == 422
+
+    def test_another_project_s_sample_is_not_found(self, world, setup):
+        viewer = setup[0]
+        theirs = world.db.samples.get_default(world.other).id
+        project = world.project
+        for response in (
+            viewer.get(
+                f"/api/projects/{project}/analysis/embeddings/browse",
+                params={"sample_id": theirs},
+            ),
+            viewer.get(
+                f"/api/report/projects/{project}/item-distributions",
+                params={"sample_id": theirs},
+            ),
+            viewer.post(
+                f"/api/analysis/{project}/messages/count",
+                json={"sample_id": str(theirs)},
+            ),
+        ):
+            assert response.status_code == 404

@@ -4,7 +4,6 @@ import hashlib
 import logging
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
-from datetime import datetime
 from typing import Any, Literal
 from uuid import UUID, uuid5
 
@@ -41,9 +40,9 @@ from ...schemas.embeddings import (
     EmbeddingTurn,
     TranscriptTurn,
 )
-from ...types import EmbeddingTask, InterviewType, TurnRole
+from ...types import EmbeddingTask, TurnRole
 from ..search.code_lookup import CodeIndex
-from ..search.interviews import interview_conditions
+from ..search.interviews import InterviewScope, interview_conditions
 from ..search.keyword_query import (
     MARKUP_PATTERN,
     CodeTerm,
@@ -87,16 +86,15 @@ class EmbeddingFilters:
     filters say it is, and a page of ten is ten of them.
     """
 
-    interview_ids: list[UUID] | None = None
+    #: The analysis sample the view counts over; every other filter narrows
+    #: within it. None is every interview of the project, which only callers
+    #: inside the app ask for: the API always names a sample.
+    sample: InterviewScope | None = None
     #: Restrict to these languages. A list rather than one code because a
     #: multilingual project is often analysed two languages at a time -- the
     #: ones with enough respondents to say anything -- not all or one.
     languages: list[str] | None = None
     status: InterviewStatus | None = None
-    participant_id: UUID | None = None
-    created_after: datetime | None = None
-    created_before: datetime | None = None
-    include_synthetic: bool = False
     #: Restrict to these questions, named by their place in the project's
     #: current guide as ``(section, main_question)`` pairs -- the places the
     #: page builds its list from, and the ones :class:`ChunkCoordinates`
@@ -1007,19 +1005,20 @@ class EmbeddingRepository(BaseRepository):
 
         Resolved once per request and remembered: browsing applies the same
         filter in two places, and the map's scan and its count are two more.
-        The answer depends only on the project and the filter, so the cache is
-        keyed on those and not on which caller asked.
+        The answer depends only on the project, the sample and the filter, so
+        the cache is keyed on those and not on which caller asked.
         """
         if not filters.survey:
             return None
 
-        key = (project_id, filters.include_synthetic, filters.survey.key)
+        sample = filters.sample
+        key = (project_id, sample.key if sample else None, filters.survey.key)
         if key not in self._survey_cache:
             self._survey_cache[key] = matching_interviews(
                 self.session,
                 project_id,
                 filters.survey,
-                include_synthetic=filters.include_synthetic,
+                within=sample.ids if sample else None,
             )
         return self._survey_cache[key]
 
@@ -1039,19 +1038,15 @@ class EmbeddingRepository(BaseRepository):
         """The interviews in scope, as a select of ids.
 
         Browsing and scanning both narrow by this one select, so they cannot
-        drift on what "completed, Danish, not a test run" means.
+        drift on what "completed, Danish, in this sample" means.
         """
         conditions = interview_conditions(
             project_id,
             statuses=None if filters.status is None else [filters.status],
             languages=filters.languages or None,
-            created_from=filters.created_after,
-            created_to=filters.created_before,
-            participant_id=filters.participant_id,
-            interview_ids=filters.interview_ids,
         )
-        if not filters.include_synthetic:
-            conditions.append(InterviewTable.type != InterviewType.SYNTHETIC_TEST)
+        if filters.sample is not None:
+            conditions.append(InterviewTable.id.in_(filters.sample.ids))
         conditions.extend(self._survey_conditions(project_id, filters))
         return select(InterviewTable.id).where(*conditions)
 

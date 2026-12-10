@@ -32,6 +32,7 @@ from app.db.repositories.embedding import (
     encode_vector,
 )
 from app.db.repositories.project import ProjectRepository, render_default_guide
+from app.db.search.interviews import InterviewScope
 from app.db.search.keyword_query import KeywordQueryError
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import (
@@ -522,13 +523,21 @@ class TestFilters:
             "Two.",
         ]
 
-    def test_test_runs_are_left_out_by_default(self, session):
+    def test_the_sample_decides_which_interviews_are_read(self, session):
         builder = Builder(session, type=InterviewType.SYNTHETIC_TEST)
         builder.exchange("How is it going?", "Slowly.")
         session.flush()
 
-        assert browse(session, EmbeddingKind.MESSAGE).total == 0
-        assert browse(session, EmbeddingKind.MESSAGE, include_synthetic=True).total == 1
+        def of_types(*types):
+            return InterviewScope(
+                key=types,
+                ids=select(InterviewTable.id).where(InterviewTable.type.in_(types)),
+            )
+
+        distributed = of_types(InterviewType.DISTRIBUTED)
+        with_tests = of_types(InterviewType.DISTRIBUTED, InterviewType.SYNTHETIC_TEST)
+        assert browse(session, EmbeddingKind.MESSAGE, sample=distributed).total == 0
+        assert browse(session, EmbeddingKind.MESSAGE, sample=with_tests).total == 1
 
     def test_language_is_the_interview_s(self, session):
         """Messages carry no language of their own; the interview does."""
@@ -2762,6 +2771,7 @@ class TestQuestionsNotPositions:
         self._two(session)
         messages = AnalysisRepository(session).get_filtered_messages(
             PROJECT,
+            select(InterviewTable.id),
             offset=0,
             limit=100,
             question_ids=ProjectRepository(session)

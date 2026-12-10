@@ -5,6 +5,8 @@ from collections.abc import Iterable
 from typing import Literal
 from uuid import UUID
 
+from sqlalchemy import Select
+
 from ainterviewer.interview_guides import SurveyItem
 from ainterviewer.interview_guides.survey_items import CheckboxItem
 from ainterviewer.types import EmbeddingKind
@@ -117,7 +119,7 @@ def _facet_cohorts(
     questions: Iterable[UUID],
     survey: SurveyFilter | None,
     scope: set[UUID],
-    include_synthetic: bool,
+    within: Select | None,
 ) -> dict[UUID, set[UUID]]:
     """Which interviews each item is counted over.
 
@@ -145,9 +147,7 @@ def _facet_cohorts(
             if selected in survey.ranges
             else {},
         )
-        each[selected] = matching_interviews(
-            session, project_id, one, include_synthetic=include_synthetic
-        )
+        each[selected] = matching_interviews(session, project_id, one, within=within)
 
     cohorts: dict[UUID, set[UUID]] = {}
     for question in questions:
@@ -162,7 +162,7 @@ def _facet_cohorts(
 def survey_facets(
     session,
     project_id: UUID,
-    include_synthetic: bool,
+    within: Select | None = None,
     scope: set[UUID] | None = None,
     survey: SurveyFilter | None = None,
 ) -> SurveyFacets:
@@ -182,12 +182,14 @@ def survey_facets(
     Answers to a question the guide no longer has are still answers, and are
     carried on the wording and options the interviews were actually asked with.
 
-    `scope` is the interviews the view's other filters leave, and `survey` the
-    cohort filter currently applied; together they decide what each item is
-    counted over -- see `_facet_cohorts`. The *items* and their options are
-    still drawn from the whole project, so a filter never removes the control
-    that would undo it: an option nobody in the cohort chose reads zero rather
-    than disappearing.
+    `within` is the population the view analyses -- an analysis sample's
+    interviews, or None for the whole project -- and the items and their
+    options are drawn from all of it. `scope` is the interviews the view's
+    other filters leave within that, and `survey` the cohort filter currently
+    applied; together they decide what each item is counted over -- see
+    `_facet_cohorts`. A filter therefore never removes the control that would
+    undo it: an option nobody in the cohort chose reads zero rather than
+    disappearing.
     """
     # The current draft, for the authored wording and the option labels. The
     # interviews ran against per-interview snapshots, so this is what the
@@ -196,7 +198,7 @@ def survey_facets(
     guide = render_default_guide(session, project_id)
     places = project_places(session, project_id, guide)
 
-    rows = answer_rows(session, project_id, include_synthetic=include_synthetic)
+    rows = answer_rows(session, project_id, interview_ids=within)
 
     by_question: dict[UUID, list] = {}
     for row in rows:
@@ -214,7 +216,7 @@ def survey_facets(
         by_question,
         survey,
         {row.interview_id for row in rows} if scope is None else scope,
-        include_synthetic,
+        within,
     )
 
     items: list[SurveyFacet] = []

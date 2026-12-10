@@ -11,7 +11,7 @@ Runs against an in-memory SQLite database.
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import InterviewGuide
@@ -28,6 +28,10 @@ from tests.helpers import create_schema
 
 N_INTERVIEWS = 4
 N_MESSAGES = 7
+
+
+#: Every interview: the paging under test does not depend on the sample.
+EVERYONE = select(InterviewTable.id)
 
 
 @pytest.fixture
@@ -70,7 +74,7 @@ def coordinates(messages):
 def test_messages_come_in_interview_then_message_order(seeded):
     analysis, project_id = seeded
 
-    messages = analysis.get_filtered_messages(project_id, offset=0, limit=100)
+    messages = analysis.get_filtered_messages(project_id, EVERYONE, offset=0, limit=100)
 
     assert len(messages) == N_INTERVIEWS * N_MESSAGES
     assert coordinates(messages) == sorted(coordinates(messages))
@@ -79,11 +83,13 @@ def test_messages_come_in_interview_then_message_order(seeded):
 def test_pages_tile_the_whole_list(seeded):
     """What "load more" does: ask from however many it already holds."""
     analysis, project_id = seeded
-    everything = analysis.get_filtered_messages(project_id, offset=0, limit=100)
+    everything = analysis.get_filtered_messages(
+        project_id, EVERYONE, offset=0, limit=100
+    )
 
     paged = []
     while page := analysis.get_filtered_messages(
-        project_id, offset=len(paged), limit=5
+        project_id, EVERYONE, offset=len(paged), limit=5
     ):
         paged.extend(page)
 

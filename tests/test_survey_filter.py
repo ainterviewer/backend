@@ -294,15 +294,18 @@ class TestCohortFiltering:
             len(matching(session, survey({(0, 0): (TextValue("genderqueer"),)}))) == 1
         )
 
-    def test_synthetic_interviews_follow_the_same_toggle(self, session):
+    def test_matching_stays_within_the_sample(self, session):
         """Or the cohort would be one thing on the map and another in the
         filter that drew it."""
         respondent(session, "Male", type=InterviewType.SYNTHETIC_TEST)
         session.flush()
 
+        distributed = select(InterviewTable.id).where(
+            InterviewTable.type == InterviewType.DISTRIBUTED
+        )
         chosen = survey({(0, 0): (OptionValue(1),)})
-        assert matching(session, chosen) == set()
-        assert len(matching(session, chosen, include_synthetic=True)) == 1
+        assert matching(session, chosen, within=distributed) == set()
+        assert len(matching(session, chosen)) == 1
 
 
 class TestCheckboxes:
@@ -436,8 +439,8 @@ class TestFacets:
     """What the picker is offered. Counts are interviews, because interviews
     are what selecting a value returns."""
 
-    def facets(self, session, **kwargs):
-        return survey_facets(session, PROJECT, kwargs.pop("include_synthetic", False))
+    def facets(self, session):
+        return survey_facets(session, PROJECT)
 
     def test_an_option_nobody_chose_is_still_offered(self, session):
         """ "Nobody picked this" is a result, and seeing it beforehand is what
@@ -610,9 +613,9 @@ class TestFacetCohorts:
     whole of what these are about.
     """
 
-    def facets(self, session, scope=None, survey=None, include_synthetic=False):
+    def facets(self, session, scope=None, survey=None):
         return survey_facets(
-            session, PROJECT, include_synthetic, scope, by_question(session, survey)
+            session, PROJECT, None, scope, by_question(session, survey)
         ).items
 
     def scope(self, session, **filters):

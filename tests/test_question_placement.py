@@ -10,7 +10,7 @@ coordinate; these pin that a coordinate is one question for every interview.
 import uuid
 
 import pytest
-from sqlalchemy import create_engine
+from sqlalchemy import create_engine, select
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import (
@@ -31,7 +31,6 @@ from app.db.search.survey_answers import (
 )
 from app.db.sqlite.regexp import register_regexp
 from app.db.tables import InterviewTable, MessageTable, ProjectContentTable
-from app.schemas.monitoring import ItemDistributionParams
 from app.services.analysis.facets import survey_facets
 from app.services.analysis.report import item_distributions
 from app.types import InterviewType
@@ -198,7 +197,7 @@ def test_facets_count_a_shuffled_interview_under_its_question(session):
     _interview(session, _current(session), ["Male", "Bike"])
     _interview(session, _shuffled(session), ["Bus", "Male"])
 
-    gender, travel = survey_facets(session, PROJECT, False).items
+    gender, travel = survey_facets(session, PROJECT).items
     assert (gender.section, gender.main_question) == (0, 0)
     assert gender.question == "What is your gender?"
     assert [value.count for value in gender.values] == [0, 2]
@@ -224,7 +223,7 @@ def test_the_report_counts_answers_under_their_question(session):
     _interview(session, _shuffled(session), ["Bus", "Male"])
     _interview(session, _with_removed(session), ["Female", "Dog"])
 
-    report = item_distributions(session, PROJECT, ItemDistributionParams())
+    report = item_distributions(session, PROJECT, select(InterviewTable.id))
 
     by_place = {(item.section, item.main_question): item for item in report.items}
     assert set(by_place) == {(0, 0), (0, 1), (1, 0)}
