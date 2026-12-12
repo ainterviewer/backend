@@ -81,7 +81,7 @@ dependencies = [
 
 [[package]]
 name = "ainterviewer-backend"
-version = "0.11.1"
+version = "0.11.2"
 source = { editable = "." }
 dependencies = [
     { name = "adbc-driver-postgresql" },

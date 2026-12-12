@@ -4,6 +4,18 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.2] - 2026-12-12
+
+### Internal
+
+- (analysis) Move the cohort and histogram helpers to services/analysis
+- (analysis) Move the monitoring statistics to services/analysis
+- (analysis) Move the report's distributions to services/analysis
+- (analysis) Move explore's filters, facets and cards to services/analysis
+- (embeddings) Scan the same interview scope that browsing does
+- (analysis) Drop the filtered-message context options nothing passes
+- Say where the analysis computation lives now
+
 ## [0.11.1] - 2026-12-08
 
 ### Performance
