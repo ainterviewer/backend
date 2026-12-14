@@ -4,6 +4,16 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.3] - 2026-12-14
+
+### Features
+
+- (interview) Record pastes, copies and page leaves while respondents answer
+
+### Internal
+
+- (deps) Bump ainterviewer to v0.9.6
+
 ## [0.11.2] - 2026-12-12
 
 ### Internal
