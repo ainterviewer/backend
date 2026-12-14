@@ -23,7 +23,7 @@ from ainterviewer.types import (
     TestType,
 )
 
-from ..types import InterviewType
+from ..types import AnswerInputEventKind, InterviewType
 from .analysis import CodingPublic, MessageCommentPublic
 from .common import PaginatedResponse, Schema
 from .reports import MessageReportPublic
@@ -126,6 +126,41 @@ class MessageBase(Schema):
     suggested_probe: str | None = None
 
 
+class AnswerInputEventCreate(Schema):
+    """Something the respondent did while answering, sent by their client.
+
+    Carries no interview or project id: both come from the `interview_token`
+    cookie, as with `MessageReportCreate`, so a respondent can only record
+    events in their own interview.
+    """
+
+    #: Interview-scoped id of the question that was open, the latest
+    #: interviewer message the respondent's client has.
+    message_id: int
+    kind: AnswerInputEventKind
+    #: Characters pasted, dropped or copied. Not sent for `left_page`.
+    length: int | None = Field(default=None, ge=0, le=10_000_000)
+    #: How long the page was hidden. Only sent for `left_page`.
+    duration_ms: int | None = Field(default=None, ge=0, le=7 * 24 * 3600 * 1000)
+
+    @model_validator(mode="after")
+    def _measure_fits_kind(self) -> AnswerInputEventCreate:
+        if self.kind == AnswerInputEventKind.LEFT_PAGE:
+            if self.duration_ms is None or self.length is not None:
+                raise ValueError("left_page takes duration_ms and no length")
+        elif self.length is None or self.duration_ms is not None:
+            raise ValueError(f"{self.kind} takes length and no duration_ms")
+        return self
+
+
+class AnswerInputEventPublic(Schema):
+    id: UUID4
+    kind: AnswerInputEventKind
+    length: int | None = None
+    duration_ms: int | None = None
+    created_at: datetime
+
+
 class MessagePublic(MessageBase):
     id: UUID4
     codings: list[CodingPublic] = []
@@ -133,6 +168,9 @@ class MessagePublic(MessageBase):
     # Declared here, so every validation of a message reads the relationship:
     # eager-load it with the rest in `InterviewRepository._message_options`.
     reports: list[MessageReportPublic] = []
+    #: What the respondent did while this question was open (pasting, copying,
+    #: leaving the page). Eager-loaded like `reports`.
+    input_events: list[AnswerInputEventPublic] = []
 
     @field_validator("comments", mode="after")
     @classmethod

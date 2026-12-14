@@ -11,7 +11,7 @@ from sqlalchemy.exc import IntegrityError
 from xlsxwriter import Workbook
 
 from ..schemas.interviews import MessagePublic
-from ..types import ExternalParam
+from ..types import AnswerInputEventKind, ExternalParam
 from .search.survey_answers import survey_items_by_answer
 
 
@@ -61,6 +61,18 @@ def _report_reason(report: dict) -> str:
     return f"safety:{(report.get('safety') or {}).get('decision', 'unknown')}"
 
 
+#: The flat export columns per input event kind: `n_<column>` counts them,
+#: `<column>_chars` sums their length (`left_page_seconds` their time).
+_INPUT_EVENT_COLUMNS = {
+    AnswerInputEventKind.PASTE: "pastes",
+    AnswerInputEventKind.DROP: "drops",
+    AnswerInputEventKind.BLOCKED_PASTE: "blocked_pastes",
+    AnswerInputEventKind.BLOCKED_DROP: "blocked_drops",
+    AnswerInputEventKind.COPY: "copies",
+    AnswerInputEventKind.LEFT_PAGE: "left_page",
+}
+
+
 def _described_answers(messages: Sequence[MessagePublic]) -> dict[UUID4, str]:
     """The survey answers among `messages` that are stored as an encoding,
     by message id, described as text (`SurveyItem.describe_answer`).
@@ -99,7 +111,7 @@ def messages_to_dataframe(
     than the JSON it is stored as.
 
     Nested/optional fields (feedback, attachment, image, survey_item,
-    codings, reports) are coerced to strings so the result can be written to
+    codings, reports, input_events) are coerced to strings so the result can be written to
     csv/xlsx without struct columns. Reports also get flat ``n_reports`` and
     ``report_reasons`` columns, which are what an analyst can actually count
     and filter on.
@@ -167,6 +179,22 @@ def messages_to_dataframe(
         d["n_reports"] = len(reports)
         d["report_reasons"] = "; ".join(_report_reason(report) for report in reports)
         d["reports"] = json.dumps(reports) if reports else ""
+
+        # Input events (pastes, copies, page leaves) the same way: counts an
+        # analyst can filter on, and the JSON for the rest. They sit on the
+        # question's row, the question that was open when they happened; the
+        # answer is the respondent's row after it.
+        events = d.get("input_events") or []
+        for kind, column in _INPUT_EVENT_COLUMNS.items():
+            of_kind = [event for event in events if event["kind"] == kind]
+            d[f"n_{column}"] = len(of_kind)
+            if kind == AnswerInputEventKind.LEFT_PAGE:
+                d["left_page_seconds"] = round(
+                    sum(event["duration_ms"] or 0 for event in of_kind) / 1000, 1
+                )
+            else:
+                d[f"{column}_chars"] = sum(event["length"] or 0 for event in of_kind)
+        d["input_events"] = json.dumps(events) if events else ""
 
         rows.append(d)
 

@@ -43,6 +43,8 @@ from ainterviewer.types import (
 from ainterviewer.utils import now
 
 from ...schemas.interviews import (
+    AnswerInputEventCreate,
+    AnswerInputEventPublic,
     InterviewBase,
     IntervieweeCreate,
     IntervieweePublic,
@@ -61,6 +63,7 @@ from ...types import (
 )
 from ...utils import as_aware
 from ..tables import (
+    AnswerInputEventTable,
     CodingTable,
     IntervieweeTable,
     InterviewResumeTokenTable,
@@ -1043,6 +1046,7 @@ class InterviewRepository(BaseRepository):
             .selectinload(MessageCommentTable.replies)
             .joinedload(MessageCommentTable.user),
             selectinload(MessageTable.reports),
+            selectinload(MessageTable.input_events),
         )
 
     def insert_message(
@@ -1293,6 +1297,40 @@ class InterviewRepository(BaseRepository):
         self.session.refresh(row)
 
         return MessageReportPublic.model_validate(row)
+
+    def create_input_event(
+        self,
+        interview_id: UUID4,
+        project_id: UUID4,
+        event: AnswerInputEventCreate,
+    ) -> AnswerInputEventPublic:
+        """Record something the respondent did while answering a question.
+
+        Scoped like `create_message_report`: `event.message_id` is looked up
+        in the interview the caller passes from the token, and NoResultFound
+        is raised when it is not there.
+        """
+        message_uuid = self.session.execute(
+            select(MessageTable.id).where(
+                MessageTable.message_id == event.message_id,
+                MessageTable.interview_id == interview_id,
+                MessageTable.project_id == project_id,
+            )
+        ).scalar_one()
+
+        row = AnswerInputEventTable(
+            message_id=message_uuid,
+            interview_id=interview_id,
+            project_id=project_id,
+            kind=event.kind,
+            length=event.length,
+            duration_ms=event.duration_ms,
+        )
+        self.session.add(row)
+        self.session.commit()
+        self.session.refresh(row)
+
+        return AnswerInputEventPublic.model_validate(row)
 
     def get_last_message(
         self,

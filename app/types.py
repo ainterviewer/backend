@@ -485,6 +485,25 @@ class ReportSource(StrEnum):
     SAFETY_CHECK = "safety_check"
 
 
+class AnswerInputEventKind(StrEnum):
+    """Something a respondent did while answering a question, other than
+    typing: what `AnswerInputEventTable` records for researchers who want to
+    know where an answer's text may have come from."""
+
+    #: Text pasted into an answer field.
+    PASTE = "paste"
+    #: Text dragged into an answer field.
+    DROP = "drop"
+    #: A paste refused, in an interview that blocks pasting.
+    BLOCKED_PASTE = "blocked_paste"
+    #: A drop refused, in an interview that blocks pasting.
+    BLOCKED_DROP = "blocked_drop"
+    #: Text copied out of the conversation, such as the question itself.
+    COPY = "copy"
+    #: The interview page hidden (another tab or app) and shown again.
+    LEFT_PAGE = "left_page"
+
+
 class SafetyFlag(BaseModel):
     """What the safety check decided, kept on the report it raised.
 

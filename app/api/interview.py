@@ -37,6 +37,8 @@ from ..dependencies import (
 from ..errors import AppError
 from ..schemas.common import MediaUploadResponse
 from ..schemas.interviews import (
+    AnswerInputEventCreate,
+    AnswerInputEventPublic,
     InterviewCreate,
     InterviewResumeResponse,
     MessageFeedbackRequest,
@@ -575,6 +577,29 @@ async def report_message(
             interview_id=interview_token.interview_id,
             project_id=interview_token.project_id,
             report=report,
+        )
+    except NoResultFound:
+        raise HTTPException(status_code=404, detail="Message not found")
+
+
+@router.post("/input-event", response_model=AnswerInputEventPublic, status_code=201)
+async def record_input_event(
+    interview_token: InterviewCredential,
+    event: AnswerInputEventCreate,
+    db: DBSession,
+) -> AnswerInputEventPublic:
+    """Record something a respondent did while answering a question: pasting
+    or dropping text into an answer, copying text out of the conversation, or
+    leaving the page.
+
+    Scoped like `report_message`: the interview and project come from the
+    interview token, and the question is looked up inside them.
+    """
+    try:
+        return db.interviews.create_input_event(
+            interview_id=interview_token.interview_id,
+            project_id=interview_token.project_id,
+            event=event,
         )
     except NoResultFound:
         raise HTTPException(status_code=404, detail="Message not found")

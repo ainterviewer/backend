@@ -58,6 +58,7 @@ from app.platform_release import PlatformManifest
 
 from ..types import (
     AccessRequestStatus,
+    AnswerInputEventKind,
     ApiScope,
     CodeKind,
     CollaboratorRole,
@@ -1526,6 +1527,14 @@ class MessageTable(Base):
         cascade="all, delete-orphan",
         order_by="MessageReportTable.created_at",
     )
+    # What the respondent did while this question was open: pasting, copying,
+    # leaving the page. Hangs off the question, not the answer, because the
+    # answer does not exist yet when it happens.
+    input_events: Mapped[list["AnswerInputEventTable"]] = relationship(
+        back_populates="message",
+        cascade="all, delete-orphan",
+        order_by="AnswerInputEventTable.created_at",
+    )
 
     @hybrid_property
     def interview_type(self) -> InterviewType | None:
@@ -1945,6 +1954,44 @@ class MessageReportTable(Base):
     reads: Mapped[list["MessageReportReadTable"]] = relationship(
         back_populates="report", cascade="all, delete-orphan"
     )
+
+
+class AnswerInputEventTable(Base):
+    """Something a respondent did while answering a question, other than
+    typing: pasting or dropping text into an answer, copying text out of the
+    conversation, or leaving the page.
+
+    Keyed on the question that was open (the latest interviewer message), as
+    the answer is not stored until it is sent. Holds how much, never what: the
+    length of the text, not the text, so no respondent words are kept beyond
+    the answer they chose to send. Written in every interview; one that
+    blocks pasting (`InterviewConfig.block_paste`) records the refused
+    attempts as `BLOCKED_PASTE` and `BLOCKED_DROP` instead.
+    """
+
+    __tablename__ = "answer_input_event"
+    __table_args__ = (
+        Index("ix_answer_input_event_message_id", "message_id"),
+        Index("ix_answer_input_event_interview_id", "interview_id"),
+    )
+
+    message_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("message.id", ondelete="CASCADE")
+    )
+    interview_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("interview.id", ondelete="CASCADE")
+    )
+    project_id: Mapped[uuid.UUID] = mapped_column(
+        ForeignKey("project.id", ondelete="CASCADE"), index=True
+    )
+    kind: Mapped[AnswerInputEventKind] = mapped_column(SQLEnum(AnswerInputEventKind))
+    #: Characters pasted, dropped or copied, or refused. NULL on `LEFT_PAGE`.
+    length: Mapped[int | None] = mapped_column(default=None)
+    #: How long the page was hidden, on `LEFT_PAGE`. NULL on any other kind.
+    duration_ms: Mapped[int | None] = mapped_column(default=None)
+    created_at: Mapped[datetime.datetime] = mapped_column(default=now)
+
+    message: Mapped["MessageTable"] = relationship(back_populates="input_events")
 
 
 class MessageReportReadTable(Base):
