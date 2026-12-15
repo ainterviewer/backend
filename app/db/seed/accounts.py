@@ -12,6 +12,8 @@ from app.types import CollaboratorRole, PreviewFeature, Scope
 
 DEV_EMAIL = "dev@example.com"
 DEV_PASSWORD = "dev-password"
+COLLABORATOR_EMAIL = "collaborator@example.com"
+COLLABORATOR_PASSWORD = "collaborator-password"
 DEMO_EMAIL = "demo@example.com"
 DEMO_PASSWORD = "demo-password"
 
@@ -43,8 +45,8 @@ def create(db: InterviewDataBase, session: Session) -> SeedAccounts:
     session.commit()
     collaborator = db.users.create_user(
         UserCreate(
-            email="collaborator@example.com",
-            password="collaborator-password",
+            email=COLLABORATOR_EMAIL,
+            password=COLLABORATOR_PASSWORD,
             first_name="Casey",
             last_name="Collaborator",
             invite_token=None,

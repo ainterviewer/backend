@@ -12,7 +12,14 @@ from app.db.crud import InterviewDataBase
 from app.dependencies import engine
 from app.settings import app_settings
 
-from .accounts import DEMO_EMAIL, DEMO_PASSWORD, DEV_EMAIL, DEV_PASSWORD
+from .accounts import (
+    COLLABORATOR_EMAIL,
+    COLLABORATOR_PASSWORD,
+    DEMO_EMAIL,
+    DEMO_PASSWORD,
+    DEV_EMAIL,
+    DEV_PASSWORD,
+)
 from .accounts import create as create_accounts
 from .ids import stable_ids
 from .projects import create as create_projects
@@ -43,5 +50,6 @@ def reset_and_seed(*, yes: bool, random_uuids: bool = False) -> None:
     typer.echo(
         f"Seeded {db_file} with 8 projects and 5 platform releases. "
         f"Sign in as {DEV_EMAIL} / {DEV_PASSWORD}, "
+        f"as the collaborator {COLLABORATOR_EMAIL} / {COLLABORATOR_PASSWORD}, "
         f"or as the demo account {DEMO_EMAIL} / {DEMO_PASSWORD}."
     )
