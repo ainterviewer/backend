@@ -64,8 +64,8 @@ wheels = [
 
 [[package]]
 name = "ainterviewer"
-version = "0.9.7"
-source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.9.7#caefbfb7cda1152f9f528bcde544ae82e272b089" }
+version = "0.9.8"
+source = { git = "https://github.com/ainterviewer/lib.git?tag=v0.9.8#46b08fed2c8a3e0b37f1f581d0327f0e7784d2e3" }
 dependencies = [
     { name = "any-llm-sdk", extra = ["gemini"] },
     { name = "jinja2" },
@@ -151,7 +151,7 @@ dev = [
 requires-dist = [
     { name = "adbc-driver-postgresql", specifier = ">=1.6.0" },
     { name = "adbc-driver-sqlite", marker = "extra == 'analysis'", specifier = ">=1.6.0" },
-    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.9.7" },
+    { name = "ainterviewer", git = "https://github.com/ainterviewer/lib.git?tag=v0.9.8" },
     { name = "aiofiles", specifier = ">=25.1.0" },
     { name = "aiohttp", specifier = ">=3.13.5" },
     { name = "aiosmtplib", specifier = ">=4.0.1" },
