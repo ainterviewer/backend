@@ -4,6 +4,13 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.5] - 2026-12-15
+
+### Internal
+
+- (seed) Name the collaborator's login and print it after seeding
+- (deps) Bump ainterviewer to v0.9.8
+
 ## [0.11.4] - 2026-12-15
 
 ### Internal
