@@ -8,12 +8,13 @@ off every deploy's downtime. The steps and their order are unchanged.
 """
 
 import logging
-import sys
 from collections.abc import Generator
 from contextlib import contextmanager
 
 import uvicorn
 from alembic import command
+
+from ainterviewer.logs import configure_logging
 
 from .db.cli import setup_db
 from .db.migrations import alembic_config
@@ -27,24 +28,23 @@ def alembic_logging() -> Generator[None]:
     """Print the `alembic` logger's INFO lines while the database is set up.
 
     `alembic_config` skips alembic.ini, and with it the logging config that
-    would have printed "Running upgrade ..." (see app/db/migrations.py). This
-    puts back just that, on the `alembic` logger alone, and only for the
-    duration.
+    would have printed "Running upgrade ..." (see app/db/migrations.py). The
+    shared config prints them once the level allows it; this lowers it only
+    for the duration.
     """
-    handler = logging.StreamHandler(sys.stderr)
-    handler.setFormatter(logging.Formatter("%(levelname)-5.5s [%(name)s] %(message)s"))
     logger = logging.getLogger("alembic")
     previous_level = logger.level
     logger.setLevel(logging.INFO)
-    logger.addHandler(handler)
     try:
         yield
     finally:
-        logger.removeHandler(handler)
         logger.setLevel(previous_level)
 
 
 def main() -> None:
+    # The database setup logs before app.main, which configures it too, is
+    # imported.
+    configure_logging()
     with alembic_logging():
         # Passed explicitly: setup_db is a typer command, so its defaults are
         # typer.Option objects, and an OptionInfo for `fresh` is truthy --
@@ -60,7 +60,16 @@ def main() -> None:
     # What `fastapi run app/main.py --port=8666` ran: uvicorn on all
     # interfaces, one worker, proxy headers on. The trusted proxies still come
     # from FORWARDED_ALLOW_IPS, which uvicorn reads itself.
-    uvicorn.run("app.main:app", host="0.0.0.0", port=PORT, proxy_headers=True)
+    # log_config=None leaves uvicorn's loggers as configure_logging set them,
+    # and AccessLogMiddleware writes the request lines.
+    uvicorn.run(
+        "app.main:app",
+        host="0.0.0.0",
+        port=PORT,
+        proxy_headers=True,
+        log_config=None,
+        access_log=False,
+    )
 
 
 if __name__ == "__main__":

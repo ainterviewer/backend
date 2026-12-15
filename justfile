@@ -4,8 +4,10 @@ set dotenv-load
 default:
     @just --list
 
+# uvicorn, not `fastapi dev`: that sets up uvicorn's logging after importing
+# the app, over the shared config app/main.py installs.
 dev:
-    bash -c 'uv run -m fastapi dev app/main.py --port 8666 \
+    bash -c 'uv run uvicorn app.main:app --reload --port 8666 \
       --reload-dir app/ \
       --reload-dir .venv/ \
       --reload-dir ../lib/src'

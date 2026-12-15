@@ -2,17 +2,15 @@
 # SDK and afterwards implement it in frontend
 # https://fastapi.tiangolo.com/advanced/generate-clients/#custom-generate-unique-id-function
 import gc
-import logging
 from contextlib import asynccontextmanager
 
-import rich.console
-import rich.logging
-import rich.theme
 import uvicorn
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
 from starlette.middleware.sessions import SessionMiddleware
+
+from ainterviewer.logs import AccessLogMiddleware, configure_logging
 
 from . import __version__
 from .api import main as api
@@ -29,29 +27,9 @@ from .settings import app_secrets, app_settings
 # Init Logger #
 # =========== #
 
-custom_theme = rich.theme.Theme(
-    {
-        "info": "cyan",
-        "warning": "yellow",
-        "error": "bold red",
-        "critical": "bold white on red",
-    }
-)
-console = rich.console.Console(theme=custom_theme)
-
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
-
-rich_handler = rich.logging.RichHandler(
-    console=console,
-    show_time=True,
-    show_path=False,
-    rich_tracebacks=True,
-    tracebacks_show_locals=True,
-)
-
-rich_handler.setFormatter(logging.Formatter(" %(message)s"))
-logger.addHandler(rich_handler)
+# Here rather than in boot.py, so `fastapi dev` gets the same format. Importing
+# the app runs after uvicorn sets up its own logging, so this config wins.
+configure_logging()
 
 # ============ #
 # Init FastAPI #
@@ -116,6 +94,8 @@ app.add_middleware(
     expose_headers=["ETag"],
 )
 
+# Added last, so it wraps the others and times the whole request.
+app.add_middleware(AccessLogMiddleware, skip_paths=["/api/health"])
 
 add_error_handlers(app)
 
