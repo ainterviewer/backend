@@ -4,6 +4,15 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.6] - 2026-12-15
+
+### Internal
+
+- (deps) Bump ainterviewer to v0.9.9
+- (logs) Log in the shared format, with request durations
+- (logs) Log one line per interview turn
+- (logs) Log the respondent's side of a turn, in the access columns
+
 ## [0.11.5] - 2026-12-15
 
 ### Internal
