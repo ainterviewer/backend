@@ -44,7 +44,7 @@ def _turns(caplog):
 
 
 @pytest.mark.anyio
-async def test_a_turn_is_logged_with_its_reply_and_never_the_answer(caplog):
+async def test_a_turn_is_its_answer_and_its_reply_and_never_what_was_said(caplog):
     caplog.set_level(logging.INFO, logger="turn")
     handler = _handler(ANSWER, ANSWER)
 
@@ -54,9 +54,22 @@ async def test_a_turn_is_logged_with_its_reply_and_never_the_answer(caplog):
     await handler.send_data(_message(3, is_probe=True, question_id=QUESTION))
     await handler.receive_message(4)
 
-    (turn,) = _turns(caplog)
-    assert turn.endswith("probe interview 674f2870 message 3 question 9c1e44d2")
+    answer, reply, _ = _turns(caplog)
+    assert answer.endswith("answer interview 674f2870 message 2")
+    assert reply.endswith("probe interview 674f2870 message 3 question 9c1e44d2")
     assert "salary" not in caplog.text
+
+
+@pytest.mark.anyio
+async def test_a_skip_is_logged_as_one(caplog):
+    caplog.set_level(logging.INFO, logger="turn")
+    handler = _handler(CustomToken.skip_question)
+
+    await handler.send_data(_message(1, question_id=QUESTION))
+    await handler.receive_message(2)
+
+    (skip,) = _turns(caplog)
+    assert skip.endswith("skip interview 674f2870 message 2")
 
 
 @pytest.mark.anyio
@@ -68,12 +81,14 @@ async def test_the_end_of_an_interview_is_logged_as_it_is_sent(caplog):
     await handler.send_data(_message(2, content="Thanks for your time"))
     await handler.send_data(_message(3, content=CustomToken.end_of_interview))
 
-    (turn,) = _turns(caplog)
-    assert turn.endswith("end interview 674f2870 message 3")
+    answer, end = _turns(caplog)
+    # Nothing was sent on this connection before the answer: a reconnect.
+    assert answer == "- answer interview 674f2870 message 1"
+    assert end.endswith("end interview 674f2870 message 3")
 
 
 @pytest.mark.anyio
-async def test_messages_before_the_first_answer_are_no_turn(caplog):
+async def test_messages_before_the_first_answer_are_no_reply(caplog):
     caplog.set_level(logging.INFO, logger="turn")
     handler = _handler(ANSWER)
 
@@ -81,4 +96,5 @@ async def test_messages_before_the_first_answer_are_no_turn(caplog):
     await handler.send_data(_message(2, question_id=QUESTION))
     await handler.receive_message(3)
 
-    assert _turns(caplog) == []
+    (answer,) = _turns(caplog)
+    assert answer.endswith("answer interview 674f2870 message 3")

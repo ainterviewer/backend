@@ -10,16 +10,19 @@ from ainterviewer.interfaces import (
     OutgoingMessage,
     ReceivedData,
 )
-from ainterviewer.logs import format_duration
+from ainterviewer.logs import log_columns
 from ainterviewer.lpm.types import CustomToken
 from ainterviewer.types import MessageType
 
-# One line per turn, beside the `access` lines, rather than this module's
-# name: how long the respondent waited for the interview's reply, what the
-# reply was, and to which interview and question. Never what either side
-# wrote: the transcript is in the database, and logs are not where research
-# data goes.
+# Two lines per turn, in the `access` columns, rather than under this
+# module's name: the respondent's answer, with how long they took over it,
+# and the interview's reply, with how long they waited for it and what it
+# was. Never what either side wrote: the transcript is in the database, and
+# logs are not where research data goes.
 turn_logger = logging.getLogger("turn")
+
+# A reply waits on the model, so a few seconds is usual.
+SLOW_REPLY = (5000, 15_000)
 
 
 class WebsocketMessageHandler(IOProtocol):
@@ -27,6 +30,9 @@ class WebsocketMessageHandler(IOProtocol):
         self.ws: WebSocket = websocket
         self.project_id = project_id
         self.interview_id = interview_id
+        # When the interview last sent a message, which the next answer is
+        # timed from.
+        self.sent_at: float | None = None
         # The turn under way: when the respondent's answer arrived, and the
         # last message the interview sent since, with when it went out.
         self.answered_at: float | None = None
@@ -35,15 +41,18 @@ class WebsocketMessageHandler(IOProtocol):
 
     async def send_data(self, data: OutgoingData | OutgoingMessage):
         await self.ws.send_json(data.model_dump())
-        if self.answered_at is None or not isinstance(data, OutgoingMessage):
+        if not isinstance(data, OutgoingMessage):
             return
-        self.reply, self.replied_at = data, time.perf_counter()
+        self.sent_at = time.perf_counter()
+        if self.answered_at is None:
+            return
+        self.reply, self.replied_at = data, self.sent_at
         # Nothing is received after the end, so its turn is logged now.
         if data.content == CustomToken.end_of_interview:
-            self.log_turn()
+            self.log_reply()
 
-    def log_turn(self) -> None:
-        """Log the turn under way, if the interview replied to an answer.
+    def log_reply(self) -> None:
+        """Log the reply to the turn under way, if the interview sent one.
 
         Its time runs from the answer to the last message sent before the
         interview waits again, the one the respondent answers next: a probe
@@ -53,18 +62,34 @@ class WebsocketMessageHandler(IOProtocol):
         self.answered_at, self.reply = None, None
         if reply is None or answered_at is None:
             return
-        ms = round((self.replied_at - answered_at) * 1000)
         question = (
             f" question {str(reply.question_id)[:8]}" if reply.question_id else ""
         )
-        turn_logger.info(
-            "%s %-8s interview %s message %d%s",
-            format_duration(ms),
+        self.log(
+            round((self.replied_at - answered_at) * 1000),
             reply_kind(reply),
-            # The first block of the UUID, as the access log's paths show it.
-            str(self.interview_id)[:8],
-            reply.message_id,
-            question,
+            f"message {reply.message_id}{question}",
+            slow=SLOW_REPLY,
+        )
+
+    def log_answer(
+        self, data: ReceivedData, message_id: int, arrived_at: float
+    ) -> None:
+        """Log an answer's arrival and how long the respondent took over it,
+        from the message before; `-` for the first after a reconnect."""
+        taken = (
+            None if self.sent_at is None else round((arrived_at - self.sent_at) * 1000)
+        )
+        # Their time is theirs to take: never colored as slow.
+        self.log(taken, answer_kind(data), f"message {message_id}", slow=None)
+
+    def log(
+        self, ms: int | None, kind: str, rest: str, *, slow: tuple[int, int] | None
+    ) -> None:
+        # The first block of the UUID, as the access log's paths show it.
+        interview = str(self.interview_id)[:8]
+        log_columns(
+            turn_logger, None, ms, kind, f"interview {interview} {rest}", slow=slow
         )
 
     async def receive_message(
@@ -72,9 +97,10 @@ class WebsocketMessageHandler(IOProtocol):
         message_id: int,
         message_type: MessageType | None = None,
     ) -> tuple[str, MessageType, str | None]:
-        self.log_turn()
+        self.log_reply()
         data = ReceivedData(**await self.ws.receive_json())
         self.answered_at = time.perf_counter()
+        self.log_answer(data, message_id, self.answered_at)
 
         if data.type in ("message", "audio"):
             text = data.content
@@ -109,6 +135,13 @@ class WebsocketMessageHandler(IOProtocol):
         audio_file = data.filename if data.type == "audio" else None
 
         return text, message_type or data.type, audio_file  # ty:ignore[invalid-return-type]
+
+
+def answer_kind(data: ReceivedData) -> str:
+    """What the respondent sent, for the turn's log line."""
+    if data.content in (CustomToken.skip_question, CustomToken.skip_section):
+        return "skip"
+    return {"message": "answer"}.get(data.type, data.type)
 
 
 def reply_kind(reply: OutgoingMessage) -> str:
