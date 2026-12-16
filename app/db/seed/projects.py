@@ -740,10 +740,16 @@ def _write_transcript(
                 survey, (RadioItem, LikertItem)
             ) and not survey.validate_answer(answer):
                 raise ValueError(f"Invalid seed answer {answer!r} for {prompt!r}")
+            # The ids too, as the interview loop stores them: the analysis
+            # views match questions by id, and a row without one answers no
+            # question of the guide.
+            section_id, question_id = guide.ids_at(section, question_index)
             fields = {
                 "section": section,
                 "main_question": question_index,
                 "sub_question": probe,
+                "section_id": section_id,
+                "question_id": question_id,
                 "message_type": MessageType.SURVEY_ITEM if survey else MessageType.TEXT,
             }
             insert(

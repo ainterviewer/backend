@@ -11,11 +11,11 @@ from app.db.crud import InterviewDataBase
 from app.db.seed.accounts import create as create_accounts
 from app.db.seed.ids import seed_uuid, stable_ids
 from app.db.seed.projects import create as create_projects
-from app.db.tables import Base, ProjectFolderTable
+from app.db.tables import Base, MessageTable, ProjectFolderTable
 from tests.helpers import create_schema
 
 
-def _seed(*, random_uuids=False):
+def _seed(*, random_uuids=False, check=None):
     engine = create_engine("sqlite://")
 
     @event.listens_for(engine, "connect")
@@ -28,6 +28,8 @@ def _seed(*, random_uuids=False):
             db = InterviewDataBase(session)
             with nullcontext() if random_uuids else stable_ids(session):
                 create_projects(db, session, create_accounts(db, session))
+            if check is not None:
+                check(session)
             ids = {
                 table.name: set(session.scalars(select(table.c.id)))
                 for table in Base.metadata.sorted_tables
@@ -69,3 +71,18 @@ def test_cli_random_uuids_flag(monkeypatch):
         {"yes": True, "random_uuids": False},
         {"yes": True, "random_uuids": True},
     ]
+
+
+def test_seeded_messages_name_their_questions():
+    """As the interview loop does: the analysis views match questions by id."""
+
+    def check(session):
+        placed = session.scalars(
+            select(MessageTable).where(MessageTable.main_question.is_not(None))
+        ).all()
+        assert placed
+        assert all(
+            m.question_id is not None and m.section_id is not None for m in placed
+        )
+
+    _seed(check=check)
