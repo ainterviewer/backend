@@ -30,6 +30,7 @@ from app.types import (
     CollaboratorRole,
     ContentError,
     ContentPart,
+    PreviewFeature,
     ProjectStatus,
     Scope,
 )
@@ -290,6 +291,38 @@ def test_an_inactive_project_takes_no_new_respondents(setup):
 
     set_status(ProjectStatus.ACTIVE)
     assert respondent.post(create, json={}).status_code == 200
+
+
+def test_participants_are_not_emailed_links_that_would_not_open(setup):
+    client, project_id, engine = setup
+    with Session(engine) as session:
+        user_id = session.scalars(select(UserTable.id)).one()
+    token = AuthToken(
+        user_id=user_id,
+        scope=Scope.USER,
+        preview_features=[PreviewFeature.PARTICIPANTS],
+    ).encode()
+    editor = TestClient(app, cookies={"access_token": token})
+    sends = [
+        f"/api/projects/{project_id}/participants/send-email",
+        f"/api/projects/{project_id}/participants/send-reminder-email",
+    ]
+
+    for send in sends:
+        refused = editor.post(send, json={"participant_ids": None})
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "not_published"
+
+    _publish(client, project_id)
+    with Session(engine) as session:
+        InterviewDataBase(session).projects.change_project_status(
+            project_id, ProjectStatus.INACTIVE
+        )
+    for send in sends:
+        refused = editor.post(send, json={"participant_ids": None})
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "not_distributable"
+        assert "inactive" in refused.json()["detail"]
 
 
 def test_publishing_reports_what_blocks_it(setup):

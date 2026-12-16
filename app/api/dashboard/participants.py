@@ -18,7 +18,11 @@ from ainterviewer.constants import LANGUAGE_CODES
 from ainterviewer.types import LanguageCode
 from ainterviewer.utils import now
 
-from ...db.repositories.errors import OptOutTokenError
+from ...db.repositories.errors import (
+    NotDistributableError,
+    NotPublishedError,
+    OptOutTokenError,
+)
 from ...db.repositories.participant import SORTABLE_PARTICIPANT_COLUMNS
 from ...dependencies import (
     DBSession,
@@ -57,7 +61,7 @@ from ...services.email.participant_template import (
 )
 from ...settings import app_settings
 from ...storage import projects as project_storage
-from ...types import ContentPart, PreviewFeature
+from ...types import ContentPart, PreviewFeature, ProjectStatus
 from ..errors import STALE_REVISION
 from ..files import checked_language, content_disposition, file_response, safe_filename
 
@@ -675,6 +679,30 @@ def _resolve_email_for_participant(
     )
 
 
+def _check_links_open(db: "DBSession", project_id: UUID4, status: ProjectStatus):
+    """Refuse to email participants a link that would not start an interview
+    (`VersionRepository.check_distributable`), telling the editor what to
+    change: every participant would land on a "not open" screen otherwise.
+    """
+    try:
+        db.versions.check_distributable(project_id)
+    except NotPublishedError:
+        raise NotPublishedError(
+            "Nothing was sent: the interview is not published yet, so the "
+            "links would lead nowhere. Publish it from the interview guide first."
+        ) from None
+    except NotDistributableError:
+        if status != ProjectStatus.ACTIVE:
+            raise NotDistributableError(
+                "Nothing was sent: the project is inactive, so the links would "
+                "not open. Make it active in the project settings first."
+            ) from None
+        raise NotDistributableError(
+            "Nothing was sent: the published version uses a model or speech "
+            "allowed in test interviews only, so the links would not open."
+        ) from None
+
+
 async def _send_participant_emails(
     project_id: UUID4,
     payload: SendParticipantEmailRequest,
@@ -683,10 +711,11 @@ async def _send_participant_emails(
     reminder: bool,
     missing_template_detail: str,
 ) -> SendParticipantEmailResponse:
+    project = db.projects.get_project(project_id)
+    _check_links_open(db, project_id, project.status)
+
     if not any(tmpl for (_, _, tmpl) in all_localizations):
         raise HTTPException(status_code=404, detail=missing_template_detail)
-
-    project = db.projects.get_project(project_id)
 
     all_participants = db.participants.get_participants(project_id)
     if payload.participant_ids is not None:
