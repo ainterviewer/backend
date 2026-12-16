@@ -139,15 +139,9 @@ def _facet_cohorts(
 
     each: dict[UUID, set[UUID]] = {}
     for selected in survey.questions:
-        one = SurveyFilter(
-            values={selected: survey.values[selected]}
-            if selected in survey.values
-            else {},
-            ranges={selected: survey.ranges[selected]}
-            if selected in survey.ranges
-            else {},
+        each[selected] = matching_interviews(
+            session, project_id, survey.only(selected), within=within
         )
-        each[selected] = matching_interviews(session, project_id, one, within=within)
 
     cohorts: dict[UUID, set[UUID]] = {}
     for question in questions:

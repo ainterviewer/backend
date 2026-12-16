@@ -23,8 +23,8 @@ the chart it is read beside would be worse than no filter.
 from __future__ import annotations
 
 import datetime
-from collections.abc import Iterable, Sequence
-from dataclasses import dataclass
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass, field
 from typing import Any, NamedTuple, Protocol
 from uuid import UUID
 
@@ -189,6 +189,9 @@ class AnswerRow(NamedTuple):
     #: The question message's place in its interview, which orders a
     #: question asked twice.
     message_id: int = 0
+    #: The content version the interview ran, whose guide `item` was
+    #: rendered from; None for one from before versions.
+    content_version_id: UUID | None = None
 
 
 class OptionValue(NamedTuple):
@@ -236,9 +239,37 @@ class SurveyFilter:
     values: dict[UUID, tuple[Value, ...]]
     #: Ranges per item, for the numeric and temporal ones.
     ranges: dict[UUID, Range]
+    #: `values` again for the interviews of each content version named,
+    #: as positions in that version's guide. A position is a place in the
+    #: option list the respondent saw, which an edit between versions can
+    #: reorder, so a filter that knows its options by id -- an analysis
+    #: sample's -- places them per version. Interviews of a version not
+    #: named, or of none, are read by `values`.
+    by_version: Mapping[UUID, Mapping[UUID, tuple[Value, ...]]] = field(
+        default_factory=dict
+    )
 
     def __bool__(self) -> bool:
         return bool(self.values or self.ranges)
+
+    def chosen(self, question: UUID, version: UUID | None) -> tuple[Value, ...]:
+        """The values chosen for `question`, as an interview that ran
+        `version` places them."""
+        if version is not None and version in self.by_version:
+            return self.by_version[version].get(question, ())
+        return self.values.get(question, ())
+
+    def only(self, question: UUID) -> SurveyFilter:
+        """The filter on `question` alone."""
+        return SurveyFilter(
+            values={question: self.values[question]} if question in self.values else {},
+            ranges={question: self.ranges[question]} if question in self.ranges else {},
+            by_version={
+                version: {question: values[question]}
+                for version, values in self.by_version.items()
+                if question in values
+            },
+        )
 
     @property
     def key(self) -> tuple:
@@ -250,6 +281,10 @@ class SurveyFilter:
         return (
             frozenset(self.values.items()),
             frozenset(self.ranges.items()),
+            frozenset(
+                (version, frozenset(values.items()))
+                for version, values in self.by_version.items()
+            ),
         )
 
     @property
@@ -307,6 +342,7 @@ def answer_rows(
             question.question_id,
             answer.content,
             InterviewTable.language,
+            InterviewTable.content_version_id,
         )
         .join(InterviewTable, InterviewTable.id == question.interview_id)
         .join(
@@ -330,6 +366,7 @@ def answer_rows(
             question=row.question,
             message_id=row.message_id,
             question_id=row.question_id,
+            content_version_id=row.content_version_id,
         )
         for row in rows
     ]
@@ -457,14 +494,15 @@ def matching_interviews(
 
     matching: set[UUID] | None = None
     for question in survey.questions:
-        wanted = set(survey.values.get(question, ()))
         bounds = survey.ranges.get(question)
 
         here = {
             row.interview_id
             for row in by_question.get(question, [])
-            if (wanted and not wanted.isdisjoint(values_of(row)))
-            or (bounds is not None and in_range(row, bounds))
+            if (bounds is not None and in_range(row, bounds))
+            or not set(survey.chosen(question, row.content_version_id)).isdisjoint(
+                values_of(row)
+            )
         }
         matching = here if matching is None else matching & here
 

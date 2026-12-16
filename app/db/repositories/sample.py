@@ -136,16 +136,22 @@ class SampleRepository(BaseRepository):
 
         The rules, names and which is the default, but not the pins or a
         frozen snapshot: those name interviews, and a copied project has none.
-        A survey rule's question ids still hold, since the copy's guide keeps
-        them.
+        Nor the version and date rules: version numbers are each project's
+        own count, so the source's would name whatever the copy's versions
+        of those numbers turn out to be, and dates bound the source's
+        fieldwork. A survey rule's question and option ids still hold, since
+        the copy's guide keeps them.
         """
         for sample in self.for_project(source_project_id):
+            rules = sample_rules(sample).model_copy(
+                update={"versions": None, "created_from": None, "created_before": None}
+            )
             self.session.add(
                 AnalysisSampleTable(
                     project_id=target_project_id,
                     name=sample.name,
                     description=sample.description,
-                    rules=sample.rules,
+                    rules=rules.model_dump(mode="json"),
                     is_default=sample.is_default,
                 )
             )

@@ -67,11 +67,15 @@ class SampleRules(Schema):
     )
     statuses: list[InterviewStatus] | None = None
     languages: list[LanguageFilter] | None = None
+    #: Started at or after this.
     created_from: datetime.datetime | None = None
-    created_to: datetime.datetime | None = None
+    #: Started before this, exclusive, so a range ending on a day ends at
+    #: the next day's start and misses no fraction of its last second.
+    created_before: datetime.datetime | None = None
     #: Guide versions, by the per-project number (`version_no`), as the
-    #: interview list filters them.
-    versions: list[int] | None = None
+    #: interview list filters them. `None` is the interviews that ran no
+    #: version: those from before content versions existed.
+    versions: list[int | None] | None = None
     #: One interview per participant ID: the one that got furthest. See
     #: `interview_cohort`.
     deduplicate_by_pid: bool = False
@@ -194,7 +198,8 @@ class SampleStats(Schema):
     status: list[FacetCount] = []
     language: list[FacetCount] = []
     #: Guide versions by `version_no`, newest first, each with its name as
-    #: the interview list names it.
+    #: the interview list names it, then `"none"` for interviews that ran no
+    #: version.
     version: list[FacetCount] = []
     first_created_at: datetime.datetime | None = None
     last_created_at: datetime.datetime | None = None
@@ -222,3 +227,6 @@ class SamplePreview(Schema):
     stats: SampleStats
     facets: SurveyFacets
     stale: list[StaleSurveyRule] = []
+    #: The project's interviews that ran no version, so the editor offers
+    #: them as a choice of the version rule only where there are some.
+    unversioned: int = 0

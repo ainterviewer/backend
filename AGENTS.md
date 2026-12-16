@@ -550,7 +550,6 @@ to demo accounts.
 - **Whether a code is in use is still project-wide.** The codebook's counts
   are within the sample, but `save_codebook`'s refusal to make a coded code a
   group counts every coding (`_coding_counts`).
-
 - **Rules, pins, snapshot.** A sample holds (its snapshot if frozen, else
   what its `SampleRules` match now) + pinned in - pinned out. The rules
   apply in a fixed order: the interview's own columns, then survey answers,
@@ -562,19 +561,30 @@ to demo accounts.
   (`sample_frozen`).
 - **Rules name questions and options by id**, never by place: they are
   stored, and outlive guide edits. `survey_filter_by_id` translates them
-  into the same `SurveyFilter` Explore's `?survey=` compiles to, through the
-  draft guide's option order. An option the guide no longer offers matches nobody, and the
-  rule is reported in `stale` rather than dropped. The rules are a JSON column
-  validated by `SampleRules`, which lives in `app/schemas/samples.py` so the
-  ORM need not import API schemas.
+  into the same `SurveyFilter` Explore's `?survey=` compiles to. An answer
+  is a position in the option list its respondent saw, which an edit
+  between versions can reorder, so options are placed through the guide of
+  the version each interview ran (`SurveyFilter.by_version`; the versions'
+  option orders are cached per process, since a version never changes).
+  Interviews from before versions have no option ids and are read through
+  the draft's order. An option a version does not offer matches none of
+  its interviews; one the draft no longer offers is reported in `stale`
+  rather than dropped. Explore's own survey filter and the report still
+  place options by the current guide's positions. The rules are a JSON
+  column validated by `SampleRules`, which lives in `app/schemas/samples.py`
+  so the ORM need not import API schemas. `created_before` is exclusive, so
+  a range ending on a day is sent as the next day's start.
 - **Every project has exactly one default** (a partial unique index),
   "All respondents" (distributed, any status): seeded by revision
   `05862d031e42`, by `create_project`, and by `clone_project`, which copies
-  every sample's definition without pins or snapshots. `get_default` repairs a
-  project with none. The default cannot be deleted (`default_sample`).
+  every sample's definition without pins, snapshots, or version and date
+  rules (version numbers are each project's own count). `get_default`
+  repairs a project with none. The default cannot be deleted
+  (`default_sample`).
 - **Interview-column conditions are spelled once**, in
   `app/db/search/interviews.py` (`interview_conditions`), shared by sample
-  rules and Explore's interview filters (`EmbeddingRepository._interview_scope`).
+  rules and Explore's interview filters
+  (`EmbeddingRepository._interview_scope`).
 - `revision` is bumped in SQL on every change to what a sample holds, for
   client caches.
 - **Statistics** (`SampleStats`: `GET .../samples/{id}/stats`, and in every

@@ -20,12 +20,13 @@ A frozen sample stores the result of 1-3, not of 4, so its pins can still be
 changed, and unfreezing goes back to the rules with the pins as they are.
 
 Survey rules name questions and options by id; `survey_filter_by_id` turns
-them into the `SurveyFilter` Explore's survey filter compiles to as well.
+them into the `SurveyFilter` Explore's survey filter compiles to as well,
+placing each option where the guide of each interview's own version put it.
 """
 
 import datetime
 from collections import Counter
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from uuid import UUID
 
 from sqlalchemy import Select, func, select, union
@@ -70,35 +71,66 @@ from ...schemas.samples import (
 from .cohort import interview_cohort
 from .facets import survey_facets
 
+#: The version breakdown's value for interviews that ran no content version
+#: -- those from before versions existed, which the version rule names `None`.
+NO_VERSION = "none"
+NO_VERSION_LABEL = "Before versions"
 
-def survey_filter_by_id(
-    rules: Sequence[SurveyRule], guide: LocalizedInterviewGuide | None
-) -> tuple[SurveyFilter | None, list[StaleSurveyRule]]:
-    """A sample's survey rules as a `SurveyFilter`, and the rules that name
-    what the guide no longer has.
+#: A guide's questions, each with its option ids in the order the guide
+#: offers them (empty for a question with no options).
+OptionOrder = dict[UUID, list[UUID]]
 
-    The filter matches options by position, so ids are translated through the
-    draft guide's option order -- the order Explore's `?survey=option:<n>` is
-    read in too.
 
-    An option the guide no longer offers matches nobody rather than being
-    dropped: dropping it would leave a rule that has lost all its options
-    asking for nothing, which is everyone.
-    """
-    # Every current question, with its option ids in order (empty for one
-    # with no options).
-    options: dict[UUID, list[UUID]] = {}
+def option_order(guide: LocalizedInterviewGuide | None) -> OptionOrder:
+    order: OptionOrder = {}
     if guide is not None:
         for section in guide.question_sections:
             for question in section.questions:
                 offered = getattr(question.survey_item, "options", None) or []
-                options[question.id] = [option.id for option in offered]
+                order[question.id] = [option.id for option in offered]
+    return order
+
+
+def _chosen(rule: SurveyRule, offered: list[UUID] | None) -> tuple[Value, ...]:
+    """What a value rule chooses, its options placed as `offered` orders
+    them. Possibly empty, which `matching_interviews` reads as nobody."""
+    chosen: list[Value] = [
+        OptionValue(offered.index(option))
+        for option in rule.option_ids
+        if offered and option in offered
+    ]
+    chosen.extend(TextValue(normalize_answer(text)) for text in rule.texts)
+    return tuple(dict.fromkeys(chosen))
+
+
+def survey_filter_by_id(
+    rules: Sequence[SurveyRule],
+    guide: LocalizedInterviewGuide | None,
+    versions: Mapping[UUID, OptionOrder] | None = None,
+) -> tuple[SurveyFilter | None, list[StaleSurveyRule]]:
+    """A sample's survey rules as a `SurveyFilter`, and the rules that name
+    what the draft guide no longer has.
+
+    The filter matches options by position in the option list each
+    respondent saw, which is their interview's version's: an edit between
+    versions can reorder it. So ids are placed through each version's own
+    order (`versions`, `SurveyFilter.by_version`), and through the draft's
+    for interviews of a version not given or of none -- those from before
+    versions, whose copies carry no option ids.
+
+    An option a version does not offer matches none of its interviews
+    rather than being dropped: dropping it would leave a rule that has lost
+    all its options asking for nothing, which is everyone. One the draft no
+    longer offers is reported as stale.
+    """
+    current = option_order(guide)
 
     values: dict[UUID, tuple[Value, ...]] = {}
     ranges: dict[UUID, Range] = {}
     stale: list[StaleSurveyRule] = []
+    by_choice: list[SurveyRule] = []
     for rule in rules:
-        offered = options.get(rule.question_id)
+        offered = current.get(rule.question_id)
         missing = [
             option for option in rule.option_ids if option not in (offered or [])
         ]
@@ -115,18 +147,70 @@ def survey_filter_by_id(
             ranges[rule.question_id] = Range(low=rule.low, high=rule.high)
             continue
 
-        chosen: list[Value] = [
-            OptionValue(offered.index(option))
-            for option in rule.option_ids
-            if offered and option in offered
-        ]
-        chosen.extend(TextValue(normalize_answer(text)) for text in rule.texts)
-        # Possibly empty, which `matching_interviews` reads as nobody.
-        values[rule.question_id] = tuple(dict.fromkeys(chosen))
+        values[rule.question_id] = _chosen(rule, offered)
+        by_choice.append(rule)
 
     if not values and not ranges:
         return None, stale
-    return SurveyFilter(values=values, ranges=ranges), stale
+    by_version = {
+        version: {
+            rule.question_id: _chosen(rule, order.get(rule.question_id))
+            for rule in by_choice
+        }
+        for version, order in (versions or {}).items()
+    }
+    return SurveyFilter(values=values, ranges=ranges, by_version=by_version), stale
+
+
+#: The option orders of content versions read so far, by version id. A
+#: version never changes once written, so its guide is parsed once per
+#: process rather than on every request a sample answers.
+_VERSION_ORDERS: dict[UUID, OptionOrder] = {}
+_MAX_VERSION_ORDERS = 1024
+
+
+def _version_orders(session: Session, within: Select) -> dict[UUID, OptionOrder]:
+    """The option orders of the versions the interviews of `within` ran."""
+    ran = {
+        version
+        for version in session.execute(
+            select(InterviewTable.content_version_id)
+            .where(InterviewTable.id.in_(within))
+            .distinct()
+        ).scalars()
+        if version is not None
+    }
+    unread = ran - _VERSION_ORDERS.keys()
+    if unread:
+        for version_id, guide in session.execute(
+            select(
+                ProjectContentVersionTable.id, ProjectContentVersionTable.guide
+            ).where(ProjectContentVersionTable.id.in_(unread))
+        ):
+            if len(_VERSION_ORDERS) >= _MAX_VERSION_ORDERS:
+                del _VERSION_ORDERS[next(iter(_VERSION_ORDERS))]
+            _VERSION_ORDERS[version_id] = option_order(guide)
+    return {
+        version: _VERSION_ORDERS[version]
+        for version in ran
+        if version in _VERSION_ORDERS
+    }
+
+
+def _survey_filter(
+    session: Session,
+    rules: SampleRules,
+    guide: LocalizedInterviewGuide | None,
+    within: Select,
+) -> tuple[SurveyFilter | None, list[StaleSurveyRule]]:
+    """`survey_filter_by_id` for the interviews of `within`, reading the
+    versions they ran only when a rule chooses options."""
+    by_option = any(
+        rule.option_ids and rule.low is None and rule.high is None
+        for rule in rules.survey
+    )
+    versions = _version_orders(session, within) if by_option else None
+    return survey_filter_by_id(rules.survey, guide, versions)
 
 
 def _column_conditions(project_id: UUID, rules: SampleRules) -> list:
@@ -136,7 +220,7 @@ def _column_conditions(project_id: UUID, rules: SampleRules) -> list:
         statuses=rules.statuses,
         languages=rules.languages,
         created_from=rules.created_from,
-        created_to=rules.created_to,
+        created_before=rules.created_before,
         versions=rules.versions,
     )
 
@@ -149,15 +233,11 @@ def _survey_conditions(
     columns: list,
 ) -> list:
     """Step 2: the survey rules, over what the column rules leave."""
-    parsed, _ = survey_filter_by_id(rules.survey, guide)
+    within = select(InterviewTable.id).where(*columns)
+    parsed, _ = _survey_filter(session, rules, guide, within)
     if parsed is None:
         return []
-    allowed = matching_interviews(
-        session,
-        project_id,
-        parsed,
-        within=select(InterviewTable.id).where(*columns),
-    )
+    allowed = matching_interviews(session, project_id, parsed, within=within)
     return [InterviewTable.id.in_(sorted(allowed))]
 
 
@@ -360,6 +440,7 @@ def _stats(
     statuses: Counter[str] = Counter()
     languages: Counter[str] = Counter()
     versions: Counter[int] = Counter()
+    unversioned = 0
     first: datetime.datetime | None = None
     last: datetime.datetime | None = None
     for type_, status, language, version_no, n, earliest, latest in rows:
@@ -369,6 +450,8 @@ def _stats(
             languages[language] += n
         if version_no is not None:
             versions[version_no] += n
+        else:
+            unversioned += n
         first = earliest if first is None else min(first, earliest)
         last = latest if last is None else max(last, latest)
 
@@ -386,11 +469,18 @@ def _stats(
         type=_counts(types),
         status=_counts(statuses),
         language=_counts(languages),
-        # Newest first, as the interview list orders them.
+        # Newest first, as the interview list orders them, then the
+        # interviews that ran no version, so the breakdown adds up to the
+        # sample like the others do.
         version=[
             FacetCount(value=str(no), count=n, label=names.get(no))
             for no, n in sorted(versions.items(), reverse=True)
-        ],
+        ]
+        + (
+            [FacetCount(value=NO_VERSION, count=unversioned, label=NO_VERSION_LABEL)]
+            if unversioned
+            else []
+        ),
         first_created_at=first,
         last_created_at=last,
     )
@@ -430,7 +520,8 @@ def preview(
     """
     session = db.session
     guide = db.projects.get_guide(project_id)
-    parsed, stale = survey_filter_by_id(rules.survey, guide)
+    columns = select(InterviewTable.id).where(*_column_conditions(project_id, rules))
+    parsed, stale = _survey_filter(session, rules, guide, columns)
     scope = set(
         session.execute(
             matching(session, project_id, rules, guide, survey=False)
@@ -446,14 +537,15 @@ def preview(
         ),
         # Items drawn from what the column rules allow, so the editor offers
         # the answers of the interviews the sample could hold.
-        facets=survey_facets(
-            session,
-            project_id,
-            select(InterviewTable.id).where(*_column_conditions(project_id, rules)),
-            scope,
-            parsed,
-        ),
+        facets=survey_facets(session, project_id, columns, scope, parsed),
         stale=stale,
+        unversioned=count(
+            session,
+            select(InterviewTable.id).where(
+                InterviewTable.project_id == project_id,
+                InterviewTable.content_version_id.is_(None),
+            ),
+        ),
     )
 
 

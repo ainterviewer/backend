@@ -33,7 +33,7 @@ from app.db.repositories.errors import (
     SampleNotFoundError,
 )
 from app.db.repositories.project import render_default_guide
-from app.db.repositories.sample import DEFAULT_SAMPLE_NAME
+from app.db.repositories.sample import DEFAULT_SAMPLE_NAME, sample_rules
 from app.db.sqlite import register_sqlite
 from app.db.tables import (
     AnalysisSampleTable,
@@ -130,6 +130,7 @@ class World:
         *,
         pid: str | None = None,
         project: uuid.UUID | None = None,
+        gender_item: RadioItem = GENDER,
         **kwargs,
     ) -> uuid.UUID:
         project_id = project or self.project
@@ -169,7 +170,7 @@ class World:
         self.session.flush()
         position = 0
         for question, (answer, item) in enumerate(
-            [(gender, GENDER), (age, AGE), (year, None)]
+            [(gender, gender_item), (age, AGE), (year, None)]
         ):
             if answer is None:
                 continue
@@ -284,6 +285,28 @@ class TestTheDefault:
         assert samples["Completed"].frozen_at is None
         assert world.db.samples.overrides(samples["Completed"].id) == []
 
+    def test_a_copy_drops_the_rules_on_versions_and_dates(self, world):
+        # The source's version numbers would name the copy's versions of
+        # those numbers, and its dates bound the source's fieldwork.
+        world.sample(
+            "Pilot",
+            statuses=[InterviewStatus.COMPLETED],
+            versions=[3, None],
+            created_from=datetime.datetime(2026, 1, 1),
+            created_before=datetime.datetime(2026, 2, 1),
+        )
+
+        copy = world.db.projects.clone_project(world.project, world.owner)
+
+        [pilot] = [
+            s for s in world.db.samples.for_project(copy.id) if s.name == "Pilot"
+        ]
+        rules = SampleRules.model_validate(pilot.rules)
+        assert rules.statuses == [InterviewStatus.COMPLETED]
+        assert rules.versions is None
+        assert rules.created_from is None
+        assert rules.created_before is None
+
 
 class TestRules:
     def test_column_rules_are_and_ed(self, world):
@@ -365,6 +388,46 @@ class TestRules:
         [stale] = public.stale
         assert stale.option_ids == [gone]
         assert not stale.question_missing
+
+    def test_an_option_is_placed_by_the_guide_of_the_interview_s_version(self, world):
+        # The answers carry positions in each interview's own option list,
+        # so reordering the options between versions must not swap who a
+        # rule on "Female" holds.
+        first = world.db.versions.save_version(world.project, world.owner, None)
+        before = world.interview("Female", content_version_id=first.id)
+        guide = world.db.projects.get_guide(world.project).model_copy(deep=True)
+        item = guide.question_sections[0].questions[0].survey_item
+        assert isinstance(item, LocalizedRadioItem)
+        item.options[0], item.options[1] = item.options[1], item.options[0]
+        world.db.projects.update_guide(world.project, guide)
+        second = world.db.versions.save_version(world.project, world.owner, None)
+        reordered = RadioItem(options=["Male", "Female", "Non-binary"], with_other=True)
+        after = world.interview(
+            "Female", gender_item=reordered, content_version_id=second.id
+        )
+        world.interview("Male", gender_item=reordered, content_version_id=second.id)
+        world.interview("Male", content_version_id=first.id)
+
+        sample = world.sample(
+            survey=[SurveyRule(question_id=world.gender, option_ids=[world.female])]
+        )
+
+        assert world.held(sample) == {before, after}
+        assert service.stats(world.db, sample).funnel.survey == 2
+        preview = service.preview(world.db, world.project, sample_rules(sample))
+        assert preview.stats.funnel.size == 2
+
+    def test_started_before_is_exclusive_and_misses_no_fraction_of_a_second(
+        self, world
+    ):
+        last_moment = world.interview(
+            created_at=datetime.datetime(2026, 3, 1, 23, 59, 59, 999000)
+        )
+        world.interview(created_at=datetime.datetime(2026, 3, 2))
+
+        sample = world.sample(created_before=datetime.datetime(2026, 3, 2))
+
+        assert world.held(sample) == {last_moment}
 
     def test_one_interview_per_participant_the_furthest(self, world):
         world.interview(pid="p1", status=InterviewStatus.INACTIVE)
@@ -605,9 +668,40 @@ class TestStatistics:
         assert counts(stats.status) == {"completed": 2, "active": 1}
         assert counts(stats.language) == {"DA": 2, "EN": 1}
         # No interview here ran a stored version.
-        assert stats.version == []
+        assert counts(stats.version) == {service.NO_VERSION: 3}
         assert stats.first_created_at == early
         assert stats.last_created_at is not None and stats.last_created_at > late
+
+    def test_the_version_breakdown_adds_up_to_the_sample(self, world):
+        saved = world.db.versions.save_version(world.project, world.owner, "Pilot")
+        world.interview(content_version_id=saved.id)
+        world.interview()
+
+        version = service.stats(world.db, world.sample()).version
+
+        assert [(f.value, f.count, f.label) for f in version] == [
+            (str(saved.version_no), 1, f"#{saved.version_no} · Pilot"),
+            (service.NO_VERSION, 1, service.NO_VERSION_LABEL),
+        ]
+
+    def test_the_version_rule_can_name_interviews_without_a_version(self, world):
+        saved = world.db.versions.save_version(world.project, world.owner, None)
+        versioned = world.interview(content_version_id=saved.id)
+        unversioned = world.interview()
+
+        def held(*versions):
+            return world.held(world.sample(str(versions), versions=list(versions)))
+
+        assert held(saved.version_no) == {versioned}
+        assert held(None) == {unversioned}
+        assert held(saved.version_no, None) == {versioned, unversioned}
+
+    def test_a_preview_counts_the_project_s_interviews_without_a_version(self, world):
+        saved = world.db.versions.save_version(world.project, world.owner, None)
+        world.interview(content_version_id=saved.id)
+        world.interview(type=InterviewType.MANUAL_TEST)
+
+        assert service.preview(world.db, world.project, SampleRules()).unversioned == 1
 
     def test_a_frozen_sample_counts_its_snapshot(self, world):
         world.interview()

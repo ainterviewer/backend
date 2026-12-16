@@ -11,7 +11,7 @@ from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field
 from uuid import UUID
 
-from sqlalchemy import Select, select
+from sqlalchemy import Select, or_, select
 from sqlalchemy.sql import ColumnElement
 
 from ainterviewer.types import InterviewStatus
@@ -41,13 +41,14 @@ def interview_conditions(
     statuses: Sequence[InterviewStatus] | None = None,
     languages: Sequence[str] | None = None,
     created_from: datetime.datetime | None = None,
-    created_to: datetime.datetime | None = None,
-    versions: Sequence[int] | None = None,
+    created_before: datetime.datetime | None = None,
+    versions: Sequence[int | None] | None = None,
 ) -> list[ColumnElement[bool]]:
     """The project's interviews that match every argument given.
 
     `versions` are per-project version numbers (`version_no`), matched
-    through the version the interview ran.
+    through the version the interview ran; `None` among them matches the
+    interviews that ran none, from before content versions existed.
     """
     conditions: list[ColumnElement[bool]] = [InterviewTable.project_id == project_id]
     if types is not None:
@@ -58,15 +59,20 @@ def interview_conditions(
         conditions.append(InterviewTable.language.in_(languages))
     if created_from is not None:
         conditions.append(InterviewTable.created_at >= created_from)
-    if created_to is not None:
-        conditions.append(InterviewTable.created_at <= created_to)
+    if created_before is not None:
+        conditions.append(InterviewTable.created_at < created_before)
     if versions is not None:
-        conditions.append(
-            InterviewTable.content_version_id.in_(
-                select(ProjectContentVersionTable.id).where(
-                    ProjectContentVersionTable.project_id == project_id,
-                    ProjectContentVersionTable.version_no.in_(versions),
-                )
+        ran = InterviewTable.content_version_id.in_(
+            select(ProjectContentVersionTable.id).where(
+                ProjectContentVersionTable.project_id == project_id,
+                ProjectContentVersionTable.version_no.in_(
+                    [no for no in versions if no is not None]
+                ),
             )
+        )
+        conditions.append(
+            or_(ran, InterviewTable.content_version_id.is_(None))
+            if None in versions
+            else ran
         )
     return conditions
