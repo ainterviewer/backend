@@ -6,12 +6,13 @@ from sqlalchemy import create_engine, event, select
 from sqlalchemy.orm import Session
 from typer.testing import CliRunner
 
+from ainterviewer.utils import now
 from app.db.cli import cli
 from app.db.crud import InterviewDataBase
 from app.db.seed.accounts import create as create_accounts
 from app.db.seed.ids import seed_uuid, stable_ids
 from app.db.seed.projects import create as create_projects
-from app.db.tables import Base, MessageTable, ProjectFolderTable
+from app.db.tables import Base, InterviewTable, MessageTable, ProjectFolderTable
 from tests.helpers import create_schema
 
 
@@ -84,5 +85,31 @@ def test_seeded_messages_name_their_questions():
         assert all(
             m.question_id is not None and m.section_id is not None for m in placed
         )
+
+    _seed(check=check)
+
+
+def test_seeded_interviews_come_in_over_days():
+    """As a collection does, so date rules and orderings have something to
+    tell apart; each started, and its transcript lies within its time."""
+
+    def check(session):
+        interviews = session.scalars(select(InterviewTable)).all()
+        assert interviews
+        today = now().date()
+        for interview in interviews:
+            assert interview.started_at == interview.created_at
+            assert interview.created_at.date() < today
+            assert interview.last_updated is not None
+            for message in interview.messages:
+                assert (
+                    interview.started_at <= message.created_at <= interview.last_updated
+                )
+        by_project = {}
+        for interview in interviews:
+            by_project.setdefault(interview.project_id, set()).add(
+                interview.created_at.date()
+            )
+        assert all(len(days) > 1 for days in by_project.values())
 
     _seed(check=check)

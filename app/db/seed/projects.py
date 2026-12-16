@@ -1,11 +1,12 @@
 """Project, participant, test and experiment fixtures."""
 
+import datetime
 import shutil
 from dataclasses import dataclass
 from pathlib import Path
 from uuid import UUID
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session
 
 from ainterviewer.interview_guides import (
@@ -29,9 +30,15 @@ from ainterviewer.types import (
     MessageType,
     TestType,
 )
+from ainterviewer.utils import now
 from app.db.crud import InterviewDataBase
 from app.db.repositories.errors import PublishError
-from app.db.tables import ParticipantTable, ProjectParticipantTable
+from app.db.tables import (
+    InterviewTable,
+    MessageTable,
+    ParticipantTable,
+    ProjectParticipantTable,
+)
 from app.schemas.participants import ParticipantCreate
 from app.schemas.projects import ExperimentCreate, ExperimentProjectCreate
 from app.schemas.testing import TestRunCreate, TestSetupCreate
@@ -680,8 +687,23 @@ def _add_responses_for_project(
         for section_index, section in enumerate(guide.question_sections)
         for question_index, question in enumerate(section.questions)
     ]
-    for participant_id, answers in zip(participants, responses, strict=True):
+    # A collection comes in over days, not in one instant: spread the
+    # interviews two days apart, the last yesterday, so that the date rules,
+    # the date statistics and the date orderings have something to tell
+    # apart. Relative to now, so the fixtures stay recent (and never in the
+    # future) whenever they are seeded.
+    last_day = now().replace(
+        hour=9, minute=0, second=0, microsecond=0
+    ) - datetime.timedelta(days=1)
+    for number, (participant_id, answers) in enumerate(
+        zip(participants, responses, strict=True)
+    ):
         question_answers = list(zip(questions, answers, strict=True))
+        started = (
+            last_day
+            - datetime.timedelta(days=2 * (len(participants) - 1 - number))
+            + datetime.timedelta(hours=2 * (number % 4))
+        )
         interview = db.interviews.create_interview(
             project_id,
             interview_guide=guide,
@@ -690,15 +712,53 @@ def _add_responses_for_project(
             language=language,
             participant_id=participant_id,
             content_version_id=localization.content_version_id,
+            created_at=started,
+        )
+        # Through ACTIVE, as a respondent connecting does, so it records a
+        # start (`started_at`).
+        db.interviews.update_interview_status(
+            project_id, interview.id, status=InterviewStatus.ACTIVE
         )
         _write_transcript(db, interview.id, project_id, guide, question_answers)
         db.interviews.update_interview_status(
             project_id,
             interview.id,
             status=InterviewStatus.COMPLETED,
-            time_spent=110,
+            time_spent=SEEDED_INTERVIEW_SECONDS,
             end_reason=InterviewEndReason.FINISHED,
         )
+        _backdate(session, interview.id, started)
+
+
+#: How long each seeded interview took, as `total_time_spent` and as the span
+#: of its messages.
+SEEDED_INTERVIEW_SECONDS = 110
+
+
+def _backdate(session: Session, interview_id: UUID, started: datetime.datetime):
+    """Move an interview that was just written to when it started: its
+    start, its last update and its messages, spaced evenly over its time."""
+    message_ids = session.scalars(
+        select(MessageTable.id)
+        .where(MessageTable.interview_id == interview_id)
+        .order_by(MessageTable.message_id)
+    ).all()
+    step = SEEDED_INTERVIEW_SECONDS / max(len(message_ids), 1)
+    for index, message_id in enumerate(message_ids):
+        session.execute(
+            update(MessageTable)
+            .where(MessageTable.id == message_id)
+            .values(created_at=started + datetime.timedelta(seconds=index * step))
+        )
+    session.execute(
+        update(InterviewTable)
+        .where(InterviewTable.id == interview_id)
+        .values(
+            started_at=started,
+            last_updated=started + datetime.timedelta(seconds=SEEDED_INTERVIEW_SECONDS),
+        )
+    )
+    session.commit()
 
 
 def _write_transcript(
