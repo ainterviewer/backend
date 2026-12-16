@@ -27,6 +27,7 @@ from ....schemas.samples import (
     SamplePreview,
     SamplePreviewRequest,
     SamplePublic,
+    SampleStats,
     SampleUpdate,
 )
 from ....services.analysis import samples as sample_service
@@ -70,9 +71,15 @@ def create_sample(
 def preview_sample(
     project_id: UUID4, data: SamplePreviewRequest, db: DBSession, _: ProjectViewer
 ) -> SamplePreview:
-    """What rules would hold before they are saved, with the survey items
-    counted for the editor. A POST for a read: the rules are a document."""
-    return sample_service.preview(db, project_id, data.rules)
+    """What rules would hold before they are saved, with their statistics and
+    the survey items counted for the editor. A POST for a read: the rules are
+    a document."""
+    sample = (
+        db.samples.get(project_id, data.sample_id)
+        if data.sample_id is not None
+        else None
+    )
+    return sample_service.preview(db, project_id, data.rules, sample)
 
 
 @router.get("/{sample_id}")
@@ -80,6 +87,16 @@ def get_sample(
     project_id: UUID4, sample_id: UUID4, db: DBSession, _: ProjectViewer
 ) -> SamplePublic:
     return sample_service.sample_public(db, db.samples.get(project_id, sample_id))
+
+
+@router.get("/{sample_id}/stats")
+def get_sample_stats(
+    project_id: UUID4, sample_id: UUID4, db: DBSession, _: ProjectViewer
+) -> SampleStats:
+    """How the sample comes to its size, and who it holds by type, status,
+    language, guide version and date. Its own route rather than part of
+    `SamplePublic`, which is listed once per sample."""
+    return sample_service.stats(db, db.samples.get(project_id, sample_id))
 
 
 @router.patch("/{sample_id}")

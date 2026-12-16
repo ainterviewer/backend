@@ -23,6 +23,8 @@ Survey rules name questions and options by id; `survey_filter_by_id` turns
 them into the `SurveyFilter` Explore's survey filter compiles to as well.
 """
 
+import datetime
+from collections import Counter
 from collections.abc import Sequence
 from uuid import UUID
 
@@ -49,15 +51,19 @@ from ...db.tables import (
     AnalysisSampleTable,
     InterviewTable,
     ParticipantTable,
+    ProjectContentVersionTable,
     ProjectParticipantTable,
 )
 from ...schemas.common import PaginatedResponse
+from ...schemas.interviews import FacetCount
 from ...schemas.samples import (
+    SampleFunnel,
     SampleInterview,
     SampleOverride,
     SamplePreview,
     SamplePublic,
     SampleRules,
+    SampleStats,
     StaleSurveyRule,
     SurveyRule,
 )
@@ -135,6 +141,37 @@ def _column_conditions(project_id: UUID, rules: SampleRules) -> list:
     )
 
 
+def _survey_conditions(
+    session: Session,
+    project_id: UUID,
+    rules: SampleRules,
+    guide: LocalizedInterviewGuide | None,
+    columns: list,
+) -> list:
+    """Step 2: the survey rules, over what the column rules leave."""
+    parsed, _ = survey_filter_by_id(rules.survey, guide)
+    if parsed is None:
+        return []
+    allowed = matching_interviews(
+        session,
+        project_id,
+        parsed,
+        within=select(InterviewTable.id).where(*columns),
+    )
+    return [InterviewTable.id.in_(sorted(allowed))]
+
+
+def _one_per_participant(conditions: list, rules: SampleRules) -> Select:
+    """Step 3, over the interviews `conditions` leave."""
+    cohort = interview_cohort(
+        (InterviewTable.id.label("id"),),
+        conditions,
+        deduplicate_by_pid=rules.deduplicate_by_pid,
+        name="sample_matches",
+    )
+    return select(cohort.c.id)
+
+
 def matching(
     session: Session,
     project_id: UUID,
@@ -151,22 +188,27 @@ def matching(
     """
     conditions = _column_conditions(project_id, rules)
     if survey:
-        parsed, _ = survey_filter_by_id(rules.survey, guide)
-        if parsed is not None:
-            allowed = matching_interviews(
-                session,
-                project_id,
-                parsed,
-                within=select(InterviewTable.id).where(*conditions),
-            )
-            conditions.append(InterviewTable.id.in_(sorted(allowed)))
-    cohort = interview_cohort(
-        (InterviewTable.id.label("id"),),
-        conditions,
-        deduplicate_by_pid=rules.deduplicate_by_pid,
-        name="sample_matches",
+        conditions += _survey_conditions(session, project_id, rules, guide, conditions)
+    return _one_per_participant(conditions, rules)
+
+
+def _snapshot(sample_id: UUID) -> Select:
+    return select(AnalysisSampleMemberTable.interview_id.label("id")).where(
+        AnalysisSampleMemberTable.sample_id == sample_id
     )
-    return select(cohort.c.id)
+
+
+def _pins(sample_id: UUID, *, included: bool) -> Select:
+    return select(AnalysisSampleOverrideTable.interview_id.label("id")).where(
+        AnalysisSampleOverrideTable.sample_id == sample_id,
+        AnalysisSampleOverrideTable.included.is_(included),
+    )
+
+
+def _with_pins(base: Select, sample_id: UUID) -> Select:
+    """Step 4: `base` with the sample's pins in, and without its pins out."""
+    held = union(base, _pins(sample_id, included=True)).subquery("sample_held")
+    return select(held.c.id).where(held.c.id.not_in(_pins(sample_id, included=False)))
 
 
 def sample_interviews(
@@ -176,22 +218,10 @@ def sample_interviews(
 ) -> Select:
     """The interviews the sample holds, as a select of ids (`id`)."""
     if sample.frozen_at is not None:
-        base: Select = select(AnalysisSampleMemberTable.interview_id.label("id")).where(
-            AnalysisSampleMemberTable.sample_id == sample.id
-        )
+        base = _snapshot(sample.id)
     else:
         base = matching(session, sample.project_id, sample_rules(sample), guide)
-
-    pinned_in = select(AnalysisSampleOverrideTable.interview_id.label("id")).where(
-        AnalysisSampleOverrideTable.sample_id == sample.id,
-        AnalysisSampleOverrideTable.included,
-    )
-    pinned_out = select(AnalysisSampleOverrideTable.interview_id).where(
-        AnalysisSampleOverrideTable.sample_id == sample.id,
-        ~AnalysisSampleOverrideTable.included,
-    )
-    held = union(base, pinned_in).subquery("sample_held")
-    return select(held.c.id).where(held.c.id.not_in(pinned_out))
+    return _with_pins(base, sample.id)
 
 
 def sample_scope(
@@ -252,12 +282,152 @@ def freeze(db: InterviewDataBase, project_id: UUID, sample_id: UUID) -> SamplePu
     return sample_public(db, sample)
 
 
+def _stats(
+    db: InterviewDataBase,
+    project_id: UUID,
+    rules: SampleRules,
+    guide: LocalizedInterviewGuide | None,
+    *,
+    sample_id: UUID | None = None,
+    frozen: bool = False,
+) -> SampleStats:
+    """The funnel and breakdowns of what `rules` hold, with the pins of
+    `sample_id` if given, and from its snapshot instead of the rules if
+    `frozen`."""
+    session = db.session
+    if frozen:
+        assert sample_id is not None
+        base = _snapshot(sample_id)
+        steps: tuple[int | None, ...] = (None, None, None)
+        after_rules = count(session, base)
+    else:
+        columns = _column_conditions(project_id, rules)
+        after_columns = count(session, select(InterviewTable.id).where(*columns))
+        surveyed = _survey_conditions(session, project_id, rules, guide, columns)
+        after_survey = (
+            count(session, select(InterviewTable.id).where(*columns, *surveyed))
+            if surveyed
+            else after_columns
+        )
+        base = _one_per_participant(columns + surveyed, rules)
+        after_rules = count(session, base) if rules.deduplicate_by_pid else after_survey
+        steps = (after_columns, after_survey, after_rules)
+
+    held = base
+    pinned_in = pinned_out = 0
+    if sample_id is not None:
+        held = _with_pins(base, sample_id)
+        pinned_in = count(
+            session,
+            _pins(sample_id, included=True).where(
+                AnalysisSampleOverrideTable.interview_id.not_in(base)
+            ),
+        )
+        pinned_out = count(
+            session,
+            _pins(sample_id, included=False).where(
+                AnalysisSampleOverrideTable.interview_id.in_(base)
+            ),
+        )
+
+    # One grouped query for every breakdown: the combinations of a sample's
+    # types, statuses, languages and versions are few.
+    ids = held.subquery()
+    rows = session.execute(
+        select(
+            InterviewTable.type,
+            InterviewTable.status,
+            InterviewTable.language,
+            ProjectContentVersionTable.version_no,
+            func.count(),
+            func.min(InterviewTable.created_at),
+            func.max(InterviewTable.created_at),
+        )
+        .join(ids, ids.c.id == InterviewTable.id)
+        .outerjoin(
+            ProjectContentVersionTable,
+            InterviewTable.content_version_id == ProjectContentVersionTable.id,
+        )
+        .group_by(
+            InterviewTable.type,
+            InterviewTable.status,
+            InterviewTable.language,
+            ProjectContentVersionTable.version_no,
+        )
+    ).all()
+
+    types: Counter[str] = Counter()
+    statuses: Counter[str] = Counter()
+    languages: Counter[str] = Counter()
+    versions: Counter[int] = Counter()
+    first: datetime.datetime | None = None
+    last: datetime.datetime | None = None
+    for type_, status, language, version_no, n, earliest, latest in rows:
+        types[type_.value] += n
+        statuses[status.value] += n
+        if language is not None:
+            languages[language] += n
+        if version_no is not None:
+            versions[version_no] += n
+        first = earliest if first is None else min(first, earliest)
+        last = latest if last is None else max(last, latest)
+
+    names = db.interviews.get_version_names(project_id, list(versions))
+    return SampleStats(
+        funnel=SampleFunnel(
+            columns=steps[0],
+            survey=steps[1],
+            one_per_participant=steps[2],
+            base=after_rules,
+            pinned_in=pinned_in,
+            pinned_out=pinned_out,
+            size=sum(types.values()),
+        ),
+        type=_counts(types),
+        status=_counts(statuses),
+        language=_counts(languages),
+        # Newest first, as the interview list orders them.
+        version=[
+            FacetCount(value=str(no), count=n, label=names.get(no))
+            for no, n in sorted(versions.items(), reverse=True)
+        ],
+        first_created_at=first,
+        last_created_at=last,
+    )
+
+
+def _counts(counts: Counter[str]) -> list[FacetCount]:
+    """By value rather than by count, so a breakdown keeps its order while
+    the editor's rules change under it."""
+    return [FacetCount(value=value, count=n) for value, n in sorted(counts.items())]
+
+
+def stats(db: InterviewDataBase, sample: AnalysisSampleTable) -> SampleStats:
+    """The funnel and breakdowns of a saved sample."""
+    return _stats(
+        db,
+        sample.project_id,
+        sample_rules(sample),
+        db.projects.get_guide(sample.project_id),
+        sample_id=sample.id,
+        frozen=sample.frozen_at is not None,
+    )
+
+
 def preview(
-    db: InterviewDataBase, project_id: UUID, rules: SampleRules
+    db: InterviewDataBase,
+    project_id: UUID,
+    rules: SampleRules,
+    sample: AnalysisSampleTable | None = None,
 ) -> SamplePreview:
     """What unsaved rules would hold, with the survey items counted for the
     editor: over what the other rules leave, each item exempt from its own
-    selection (see `survey_facets`)."""
+    selection (see `survey_facets`).
+
+    `sample` is the saved sample being edited: its pins apply, as they will
+    once the rules are saved. Its snapshot does not, since rules are only
+    saved on a sample that is not frozen.
+    """
     session = db.session
     guide = db.projects.get_guide(project_id)
     parsed, stale = survey_filter_by_id(rules.survey, guide)
@@ -267,7 +437,13 @@ def preview(
         ).scalars()
     )
     return SamplePreview(
-        size=count(session, matching(session, project_id, rules, guide)),
+        stats=_stats(
+            db,
+            project_id,
+            rules,
+            guide,
+            sample_id=sample.id if sample is not None else None,
+        ),
         # Items drawn from what the column rules allow, so the editor offers
         # the answers of the interviews the sample could hold.
         facets=survey_facets(

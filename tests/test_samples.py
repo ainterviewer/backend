@@ -7,6 +7,7 @@ through the app, for the wiring a repository cannot see: roles, the preview
 gate, the 404 for another project's sample, and the error codes.
 """
 
+import datetime
 import uuid
 
 import pytest
@@ -21,9 +22,10 @@ from ainterviewer.interview_guides.localized import (
     LocalizedRadioItem,
 )
 from ainterviewer.interview_guides.survey_items import NumberItem, RadioItem
-from ainterviewer.types import InterviewStatus, MessageRole, MessageType
+from ainterviewer.types import EmbeddingKind, InterviewStatus, MessageRole, MessageType
 from app.auth import AuthToken
 from app.db.crud import InterviewDataBase
+from app.db.repositories.embedding import encode_vector
 from app.db.repositories.errors import (
     DefaultSampleError,
     SampleFrozenError,
@@ -38,6 +40,7 @@ from app.db.tables import (
     CodeTable,
     CodingTable,
     CollaboratorTable,
+    EmbeddingTable,
     InterviewTable,
     MessageTable,
     ParticipantTable,
@@ -534,10 +537,107 @@ class TestPreview:
             ),
         )
 
-        assert preview.size == 1
+        assert preview.stats.funnel.size == 1
         [gender] = [item for item in preview.facets.items if item.main_question == 0]
         # Counted over the Danish respondents, exempt from its own selection.
         assert [value.count for value in gender.values][:2] == [1, 1]
+
+
+class TestStatistics:
+    def test_the_funnel_counts_each_step(self, world):
+        # Danish respondents who chose "Female", one per participant.
+        first = world.interview("Female", language="DA", pid="p1")
+        world.interview(
+            "Female", language="DA", pid="p1", status=InterviewStatus.ACTIVE
+        )
+        world.interview("Male", language="DA")
+        english = world.interview("Female", language="EN")
+        world.interview("Female", language="DA", type=InterviewType.MANUAL_TEST)
+        sample = world.sample(
+            languages=["DA"],
+            deduplicate_by_pid=True,
+            survey=[SurveyRule(question_id=world.gender, option_ids=[world.female])],
+        )
+        world.db.samples.set_override(world.project, sample.id, english, True)
+        world.db.samples.set_override(world.project, sample.id, first, False)
+
+        funnel = service.stats(world.db, sample).funnel
+
+        assert (funnel.columns, funnel.survey, funnel.one_per_participant) == (
+            3,
+            2,
+            1,
+        )
+        assert (funnel.base, funnel.pinned_in, funnel.pinned_out) == (1, 1, 1)
+        assert funnel.size == len(world.held(sample)) == 1
+
+    def test_a_step_whose_rule_is_unset_repeats_the_one_before(self, world):
+        world.interview(pid="p1")
+        world.interview(pid="p1")
+        funnel = service.stats(world.db, world.sample()).funnel
+        assert (funnel.columns, funnel.survey, funnel.one_per_participant) == (
+            2,
+            2,
+            2,
+        )
+
+    def test_a_pin_that_agrees_with_the_rules_counts_for_nothing(self, world):
+        kept = world.interview()
+        sample = world.sample()
+        world.db.samples.set_override(world.project, sample.id, kept, True)
+        funnel = service.stats(world.db, sample).funnel
+        assert (funnel.base, funnel.pinned_in, funnel.size) == (1, 0, 1)
+
+    def test_the_breakdowns(self, world):
+        early = datetime.datetime(2026, 1, 1, tzinfo=datetime.UTC)
+        late = datetime.datetime(2026, 3, 1, tzinfo=datetime.UTC)
+        world.interview(language="DA", created_at=early)
+        world.interview(language="DA", status=InterviewStatus.ACTIVE)
+        world.interview(language="EN", created_at=late)
+        world.interview(language="EN", type=InterviewType.MANUAL_TEST)
+
+        stats = service.stats(world.db, world.sample())
+
+        def counts(facets):
+            return {facet.value: facet.count for facet in facets}
+
+        assert counts(stats.type) == {"distributed": 3}
+        assert counts(stats.status) == {"completed": 2, "active": 1}
+        assert counts(stats.language) == {"DA": 2, "EN": 1}
+        # No interview here ran a stored version.
+        assert stats.version == []
+        assert stats.first_created_at == early
+        assert stats.last_created_at is not None and stats.last_created_at > late
+
+    def test_a_frozen_sample_counts_its_snapshot(self, world):
+        world.interview()
+        sample = world.sample()
+        service.freeze(world.db, world.project, sample.id)
+        world.interview()
+
+        funnel = service.stats(
+            world.db, world.db.samples.get(world.project, sample.id)
+        ).funnel
+
+        assert (funnel.columns, funnel.survey, funnel.one_per_participant) == (
+            None,
+            None,
+            None,
+        )
+        assert (funnel.base, funnel.size) == (1, 1)
+
+    def test_a_preview_applies_the_pins_of_the_sample_it_edits(self, world):
+        world.interview()
+        test = world.interview(type=InterviewType.MANUAL_TEST)
+        sample = world.sample()
+        world.db.samples.set_override(world.project, sample.id, test, True)
+        rules = SampleRules(statuses=[InterviewStatus.COMPLETED])
+
+        unsaved = service.preview(world.db, world.project, rules).stats.funnel
+        edited = service.preview(world.db, world.project, rules, sample).stats.funnel
+
+        assert (unsaved.pinned_in, unsaved.size) == (0, 1)
+        assert (edited.pinned_in, edited.size) == (1, 2)
 
 
 # ==================== Routes ====================
@@ -661,7 +761,28 @@ class TestRoutes:
         )
 
         assert preview.status_code == 200
-        assert preview.json()["size"] == 1
+        assert preview.json()["stats"]["funnel"]["size"] == 1
+
+    def test_statistics(self, world):
+        viewer = client(world.user("Viewer", CollaboratorRole.VIEWER))
+        world.interview()
+        default = world.db.samples.get_default(world.project).id
+
+        stats = viewer.get(url(world, default, "stats"))
+
+        assert stats.status_code == 200
+        assert stats.json()["funnel"]["size"] == 1
+        assert stats.json()["status"] == [
+            {"value": "completed", "count": 1, "label": None}
+        ]
+
+    def test_a_preview_of_another_project_s_sample_is_not_found(self, world):
+        viewer = client(world.user("Viewer", CollaboratorRole.VIEWER))
+        theirs = world.db.samples.get_default(world.other).id
+        preview = viewer.post(
+            url(world, "preview"), json={"rules": {}, "sample_id": str(theirs)}
+        )
+        assert preview.status_code == 404
 
     def test_an_unknown_language_is_refused_by_the_schema(self, world):
         editor = client(world.user("Editor", CollaboratorRole.EDITOR))
@@ -766,10 +887,39 @@ class TestTheViewsCountOverTheSample:
         }
         assert viewer.get(path, params={"sample_id": both}).json() == {str(code.id): 2}
 
+    def test_explore_s_status_counts_the_sample(self, world, setup):
+        viewer, real, test, default, both = setup
+        for interview, language in ((real, "DA"), (test, "EN")):
+            world.session.add(
+                EmbeddingTable(
+                    kind=EmbeddingKind.INTERVIEW,
+                    project_id=world.project,
+                    interview_id=interview,
+                    language=language,
+                    model="test",
+                    dim=2,
+                    chunk_key=f"interview-{interview}",
+                    content_hash=f"hash-{interview}",
+                    vector=encode_vector([1.0, 0.0]),
+                )
+            )
+        world.session.commit()
+        path = f"/api/projects/{world.project}/analysis/embeddings/status"
+
+        def status(sample):
+            response = viewer.get(path, params={"sample_id": sample})
+            assert response.status_code == 200
+            body = response.json()
+            return body["coverage"], body["languages"], body["total"]
+
+        assert status(default) == ({"interview": 1}, {"DA": 1}, 1)
+        assert status(both) == ({"interview": 2}, {"DA": 1, "EN": 1}, 2)
+
     def test_every_view_requires_a_sample(self, world, setup):
         viewer = setup[0]
         project = world.project
         for response in (
+            viewer.get(f"/api/projects/{project}/analysis/embeddings/status"),
             viewer.get(f"/api/projects/{project}/analysis/embeddings/browse"),
             viewer.get(f"/api/report/projects/{project}/item-distributions"),
             viewer.get(f"/api/projects/{project}/analysis/codebook/counts"),
@@ -782,6 +932,10 @@ class TestTheViewsCountOverTheSample:
         theirs = world.db.samples.get_default(world.other).id
         project = world.project
         for response in (
+            viewer.get(
+                f"/api/projects/{project}/analysis/embeddings/status",
+                params={"sample_id": theirs},
+            ),
             viewer.get(
                 f"/api/projects/{project}/analysis/embeddings/browse",
                 params={"sample_id": theirs},

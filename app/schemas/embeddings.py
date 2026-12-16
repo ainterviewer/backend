@@ -415,11 +415,12 @@ class EmbeddingStatus(Schema):
     healthy: bool
     model: str
     dimension: int
-    # Stored vectors per `EmbeddingKind`, for this project.
+    # Stored vectors per `EmbeddingKind`, of the sample's interviews.
     coverage: dict[str, int] = {}
-    # Stored vectors per language code, most-embedded first. Reported here so a
-    # client can offer a language filter whose options are the project's, not
-    # whatever the last query happened to return.
+    # Stored vectors per language code, of the sample's interviews,
+    # most-embedded first. Reported here so a client can offer a language
+    # filter whose options are the sample's, not whatever the last query
+    # happened to return.
     languages: dict[LanguageCode, int] = {}
     total: int = 0
     # Live queue, process-wide rather than per project: chunks waiting to be

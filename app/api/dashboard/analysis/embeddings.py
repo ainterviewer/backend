@@ -44,6 +44,7 @@ from ....services.analysis.facets import code_facets, survey_facets
 from ....services.analysis.filters import checked_keyword, parse_embedding_filters
 from ....services.analysis.hits import search_hits
 from ....services.analysis.points import point_groups
+from ....services.analysis.samples import sample_scope
 from ....services.embeddings.backfill import pending_chunks
 from ....services.embeddings.client import EmbeddingUnavailable, embedding_client
 from ....services.embeddings.clustering import (
@@ -681,17 +682,30 @@ async def cluster_embeddings(
 @router.get("/projects/{project_id}/analysis/embeddings/status")
 async def get_embedding_status(
     project_id: UUID4,
+    sample_id: UUID4,
     db: DBSession,
     jwt: ProjectViewer,
 ) -> EmbeddingStatus:
-    """Coverage for this project, plus whether the embedding server is up.
+    """Coverage of the analysis sample `sample_id`, plus whether the embedding
+    server is up.
 
     Coverage is what tells a client that an empty search means "nothing embedded
-    yet" rather than "nothing matched".
+    yet" rather than "nothing matched". It is counted over the sample, like
+    every other count Explore shows; the server and queue fields are not.
+
+    The counts run in the threadpool: resolving a sample with survey rules
+    reads its answers in Python, and Explore polls this during a backfill.
     """
     settings = app_settings.services.embedding
-    coverage = db.embeddings.coverage(project_id)
 
+    def counts() -> tuple[dict[str, int], dict[str, int]]:
+        sample = sample_scope(db, project_id, sample_id).ids
+        return (
+            db.embeddings.coverage(project_id, sample),
+            db.embeddings.languages(project_id, sample),
+        )
+
+    coverage, languages = await run_in_threadpool(counts)
     return EmbeddingStatus(
         enabled=embedding_client.enabled,
         live=embedding_client.live,
@@ -699,7 +713,7 @@ async def get_embedding_status(
         model=settings.model,
         dimension=settings.dimension,
         coverage=coverage,
-        languages=db.embeddings.languages(project_id),
+        languages=languages,
         total=sum(coverage.values()),
         queue_depth=chunk_queue.depth,
         queue_dropped=chunk_queue.dropped,

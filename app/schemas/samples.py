@@ -19,6 +19,7 @@ from ainterviewer.types import InterviewStatus
 from ..types import InterviewType
 from .common import LanguageFilter, Schema
 from .embeddings import SurveyFacets
+from .interviews import FacetCount
 
 #: How long a sample's name may be: a label on a picker, not a description.
 MAX_SAMPLE_NAME = 120
@@ -155,10 +156,58 @@ class SampleInterview(Schema):
     pinned: bool
 
 
+class SampleFunnel(Schema):
+    """How a sample comes to its size, step by step in the order the rules
+    apply (see `app/services/analysis/samples.py`). Each step counts what is
+    left after it, so a step whose rule is unset repeats the one before.
+
+    The rule steps are null for a frozen sample, which holds its snapshot
+    whatever the rules match now.
+    """
+
+    #: By the interview's own fields: type, status, language, created, version.
+    columns: int | None
+    #: ... then by survey answers.
+    survey: int | None
+    #: ... then one interview per participant ID.
+    one_per_participant: int | None
+    #: What the pins apply to: the last rule step, or the snapshot.
+    base: int
+    #: Interviews the pins add that the base lacks.
+    pinned_in: int
+    #: Interviews the pins take out that the base holds.
+    pinned_out: int
+    size: int
+
+
+class SampleStats(Schema):
+    """Who a sample holds, for the Sample page.
+
+    The breakdowns count interviews; one with no language or no version is
+    left out of that breakdown. The completion rate is the status breakdown's
+    `completed` over `funnel.size`.
+    """
+
+    funnel: SampleFunnel
+    type: list[FacetCount] = []
+    status: list[FacetCount] = []
+    language: list[FacetCount] = []
+    #: Guide versions by `version_no`, newest first, each with its name as
+    #: the interview list names it.
+    version: list[FacetCount] = []
+    first_created_at: datetime.datetime | None = None
+    last_created_at: datetime.datetime | None = None
+
+
 class SamplePreviewRequest(Schema):
-    """Rules not yet saved, to see what they would hold."""
+    """Rules not yet saved, to see what they would hold.
+
+    `sample_id` names the saved sample being edited, if any: its pins apply,
+    as they would once the rules are saved.
+    """
 
     rules: SampleRules
+    sample_id: UUID4 | None = None
 
 
 class SamplePreview(Schema):
@@ -169,6 +218,6 @@ class SamplePreview(Schema):
     the rest of the item would add (see `survey_facets`).
     """
 
-    size: int
+    stats: SampleStats
     facets: SurveyFacets
     stale: list[StaleSurveyRule] = []

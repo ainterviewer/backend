@@ -9,6 +9,7 @@ from uuid import UUID, uuid5
 
 import numpy as np
 from sqlalchemy import (
+    Select,
     Text,
     and_,
     case,
@@ -2278,17 +2279,22 @@ class EmbeddingRepository(BaseRepository):
         )
         return bool(result.rowcount)  # ty: ignore[missing-attribute]
 
-    def coverage(self, project_id: UUID) -> dict[str, int]:
-        """Stored vector counts per kind, for one project."""
+    def coverage(self, project_id: UUID, interviews: Select) -> dict[str, int]:
+        """Stored vector counts per kind, for the project's `interviews` (a
+        select of ids: an analysis sample's)."""
         rows = self.session.execute(
             select(EmbeddingTable.kind, func.count(EmbeddingTable.id))
-            .where(EmbeddingTable.project_id == project_id)
+            .where(
+                EmbeddingTable.project_id == project_id,
+                EmbeddingTable.interview_id.in_(interviews),
+            )
             .group_by(EmbeddingTable.kind)
         ).all()
         return {kind.value: count for kind, count in rows}
 
-    def languages(self, project_id: UUID) -> dict[str, int]:
-        """Stored vector counts per language, for one project.
+    def languages(self, project_id: UUID, interviews: Select) -> dict[str, int]:
+        """Stored vector counts per language, for the project's `interviews`
+        (a select of ids: an analysis sample's).
 
         Counted here rather than derived by the client from a result set: a
         client holds whatever one projection returned under whatever filters
@@ -2298,7 +2304,10 @@ class EmbeddingRepository(BaseRepository):
         """
         rows = self.session.execute(
             select(EmbeddingTable.language, func.count(EmbeddingTable.id))
-            .where(EmbeddingTable.project_id == project_id)
+            .where(
+                EmbeddingTable.project_id == project_id,
+                EmbeddingTable.interview_id.in_(interviews),
+            )
             .group_by(EmbeddingTable.language)
             .order_by(func.count(EmbeddingTable.id).desc())
         ).all()

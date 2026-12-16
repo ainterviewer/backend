@@ -542,8 +542,11 @@ to demo accounts.
   (Explore's `include_synthetic`, participant and date filters, the report's
   types, languages, completed-only and dedup) were removed in its favour.
   What stays narrows within the sample -- Explore's status, language, survey,
-  question, keyword and coding filters. Monitoring is not an analysis view
-  and keeps `MonitoringParams`.
+  question, keyword and coding filters. Every count a view shows is within
+  the sample too, including Explore's embedding status (`coverage`,
+  `languages`); only its server and queue fields, and the backfill, are
+  project-wide. Monitoring is not an analysis view and keeps
+  `MonitoringParams`.
 - **Whether a code is in use is still project-wide.** The codebook's counts
   are within the sample, but `save_codebook`'s refusal to make a coded code a
   group counts every coding (`_coding_counts`).
@@ -574,6 +577,12 @@ to demo accounts.
   rules and Explore's interview filters (`EmbeddingRepository._interview_scope`).
 - `revision` is bumped in SQL on every change to what a sample holds, for
   client caches.
+- **Statistics** (`SampleStats`: `GET .../samples/{id}/stats`, and in every
+  preview) count the funnel -- what is left after each rule step, then the
+  pins that changed anything -- and break the sample down by type, status,
+  language and version, with its date range. They are not on `SamplePublic`,
+  which is listed once per sample. A preview naming the sample it edits
+  (`sample_id`) applies that sample's pins.
 
 ### Configuration Management
 
