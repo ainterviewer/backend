@@ -116,8 +116,8 @@ async def validate_interview_params(
 ) -> None:
     """Check that a distributed interview could start from this link without
     creating one: the link's query params against the project's schema, and
-    that the published version is open to respondents (`not_distributable`,
-    see app/distribution.py).
+    that the project is active and its published version open to respondents
+    (`not_distributable`, see `VersionRepository.check_distributable`).
 
     `create_interview` runs the same checks; this only moves the feedback
     earlier, it does not replace them.

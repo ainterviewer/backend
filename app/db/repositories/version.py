@@ -31,12 +31,19 @@ from ...schemas.content import (
     ContentVersionPublic,
     ContentVersionSummaryPublic,
 )
-from ...types import ContentError, ContentPart, ContentVersionKind, blocking
+from ...types import (
+    ContentError,
+    ContentPart,
+    ContentVersionKind,
+    ProjectStatus,
+    blocking,
+)
 from ..tables import (
     ContentColumns,
     InterviewTable,
     ProjectContentTable,
     ProjectContentVersionTable,
+    ProjectTable,
 )
 from ..versioning import FIRST_VERSION, Bump, SemVer, bumped, classify, format_semver
 from .base import BaseRepository
@@ -200,11 +207,19 @@ class VersionRepository(BaseRepository):
 
     def check_distributable(self, project_id: UUID4) -> None:
         """Raise NotDistributableError unless a distributed interview may
-        start on the published version (app/distribution.py), and
-        NotPublishedError if nothing is published."""
+        start: the project is active and its published version is open to
+        respondents (app/distribution.py). NotPublishedError if nothing is
+        published."""
         content = self._content(project_id)
         if content.published_version is None:
             raise NotPublishedError("This study has not been published yet.")
+        status = self.session.execute(
+            select(ProjectTable.status).where(ProjectTable.id == project_id)
+        ).scalar_one()
+        if status != ProjectStatus.ACTIVE:
+            raise NotDistributableError(
+                "This study is not open to respondents right now."
+            )
         if _test_only(content.published_version):
             raise NotDistributableError(
                 "This study is not open to respondents right now."

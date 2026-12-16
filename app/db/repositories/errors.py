@@ -81,10 +81,11 @@ class PublishError(AppError):
 
 
 class NotDistributableError(AppError):
-    """The published version sends respondents' answers somewhere this
-    deployment allows for test interviews only (app/distribution.py), so no
-    distributed interview may start on it. Respondents see the message;
-    editors see why in the versions status (`test_only`).
+    """No distributed interview may start: the project is inactive, or its
+    published version sends respondents' answers somewhere this deployment
+    allows for test interviews only (app/distribution.py). Respondents see the
+    message; editors see why in the project's status or the versions status
+    (`published_test_only`).
     """
 
     status = 409

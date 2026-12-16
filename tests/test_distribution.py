@@ -27,6 +27,7 @@ from app.db.repositories.errors import (
 from app.db.tables import ProjectFolderTable, UserTable
 from app.db.triggers import register_trigger_functions
 from app.distribution import SPEECH, uses_of_test_only
+from app.types import ProjectStatus
 from tests.conftest import TEST_ONLY_MODEL
 from tests.helpers import ask_first_question, create_schema
 
@@ -199,6 +200,18 @@ def test_a_version_published_before_the_rule_is_not_distributed(db, speech_allow
 
     with pytest.raises(NotDistributableError):
         database.versions.check_distributable(project_id)
+
+
+def test_an_inactive_project_is_not_distributed(db, speech_allowed):
+    database, project_id, user_id = db
+    database.versions.publish(project_id, user_id, None)
+    database.projects.change_project_status(project_id, ProjectStatus.INACTIVE)
+
+    with pytest.raises(NotDistributableError):
+        database.versions.check_distributable(project_id)
+
+    database.projects.change_project_status(project_id, ProjectStatus.ACTIVE)
+    database.versions.check_distributable(project_id)
 
 
 def test_audio_turned_on_in_the_draft_leaves_respondents_alone(db, speech_test_only):

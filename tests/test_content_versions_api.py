@@ -26,7 +26,13 @@ from app.db.tables import (
 from app.db.triggers import register_trigger_functions
 from app.dependencies import get_db
 from app.main import app
-from app.types import CollaboratorRole, ContentError, ContentPart, Scope
+from app.types import (
+    CollaboratorRole,
+    ContentError,
+    ContentPart,
+    ProjectStatus,
+    Scope,
+)
 from tests.helpers import ask_first_question, create_schema
 
 
@@ -255,6 +261,35 @@ def test_distributed_interviews_run_the_published_version(setup):
             session.execute(select(InterviewTable.content_version_id)).scalars()
         )
     assert {str(v) for v in versions} == {version_id}
+
+
+def test_an_inactive_project_takes_no_new_respondents(setup):
+    client, project_id, engine = setup
+    respondent = TestClient(app)
+    create = f"/api/projects/{project_id}/EN/interviews"
+    validate = f"/api/projects/{project_id}/external_params/validate"
+    _publish(client, project_id)
+
+    def set_status(status):
+        with Session(engine) as session:
+            InterviewDataBase(session).projects.change_project_status(
+                project_id, status
+            )
+
+    set_status(ProjectStatus.INACTIVE)
+    for refused in (
+        respondent.post(validate, json={}),
+        respondent.post(create, json={}),
+    ):
+        assert refused.status_code == 409
+        assert refused.json()["code"] == "not_distributable"
+
+    # Collaborators can still try it out.
+    test = client.post(create, json={"interview_type": "manual_test"})
+    assert test.status_code == 200
+
+    set_status(ProjectStatus.ACTIVE)
+    assert respondent.post(create, json={}).status_code == 200
 
 
 def test_publishing_reports_what_blocks_it(setup):
