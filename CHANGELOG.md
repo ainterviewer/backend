@@ -4,6 +4,17 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.8] - 2026-12-16
+
+### Preview
+
+- [codebook] (analysis) Serialise UMAP fits so concurrent clusterings cannot crash the worker
+
+### Internal
+
+- (seed) Give seeded messages the ids of their questions
+- (seed) Let seeded interviews start, and come in over days
+
 ## [0.11.7] - 2026-12-16
 
 ### Bug Fixes
