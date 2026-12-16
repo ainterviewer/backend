@@ -16,7 +16,7 @@ from uuid import uuid4
 
 import pytest
 from fastapi.testclient import TestClient
-from sqlalchemy import create_engine, event, select, update
+from sqlalchemy import create_engine, event, select, text, update
 from sqlalchemy.exc import NoResultFound
 from sqlalchemy.orm import Session
 from sqlalchemy.pool import StaticPool
@@ -36,6 +36,7 @@ from app.dependencies import get_db
 from app.main import app
 from app.schemas.projects import ExperimentCreate, ExperimentProjectCreate
 from app.types import ExperimentAllocation, ProjectStatus
+from tests.conftest import TEST_ONLY_MODEL
 from tests.helpers import ask_first_question, create_schema
 
 
@@ -158,6 +159,24 @@ def test_inactive_and_unpublished_projects_are_skipped(setup):
     assert set(newcomers(database, experiment_id, n=50)) == {projects["a"]}
 
 
+def test_a_project_on_a_test_only_model_is_skipped(setup):
+    database, user_id, projects = setup
+    experiment_id = experiment(database, user_id, {projects["a"]: 1, projects["b"]: 1})
+    # What a version published before the model was made test only holds.
+    database.session.execute(
+        text(
+            "UPDATE projectcontentversion SET agent_configs = "
+            "json_set(agent_configs, '$.probing.model', :m) "
+            "WHERE project_id = :p"
+        ),
+        {"m": TEST_ONLY_MODEL, "p": projects["b"].hex},
+    )
+    database.session.commit()
+    database.session.expire_all()
+
+    assert set(newcomers(database, experiment_id, n=50)) == {projects["a"]}
+
+
 def test_balanced_allocation_follows_the_weights_exactly(setup):
     database, user_id, projects = setup
     experiment_id = experiment(
@@ -261,6 +280,25 @@ def test_a_project_closing_reassigns_its_respondents(setup):
     )
     # b takes no newcomers (weight 0), so with a closed nobody can be placed.
     assert database.tests.enter_experiment(experiment_id, "r") is None
+
+
+def test_a_project_that_cannot_take_respondents_reassigns_them(setup):
+    database, user_id, projects = setup
+    experiment_id = experiment(database, user_id, {projects["a"]: 1, projects["b"]: 1})
+    first = database.tests.enter_experiment(experiment_id, "r", rng=random.Random(0))
+    other = ({projects["a"], projects["b"]} - {first.project_id}).pop()
+    database.session.execute(
+        text(
+            "UPDATE projectcontentversion SET agent_configs = "
+            "json_set(agent_configs, '$.probing.model', :m) "
+            "WHERE project_id = :p"
+        ),
+        {"m": TEST_ONLY_MODEL, "p": first.project_id.hex},
+    )
+    database.session.commit()
+    database.session.expire_all()
+
+    assert database.tests.enter_experiment(experiment_id, "r").project_id == other
 
 
 def test_deleting_an_experiment_can_reopen_its_projects(setup):

@@ -36,13 +36,17 @@ from ..tables import (
     IntervieweeTable,
     InterviewTable,
     MessageTable,
-    ProjectContentTable,
     ProjectTable,
     TestRunTable,
     TestSetupTable,
 )
 from .base import BaseRepository
-from .errors import ContentRevisionError
+from .errors import (
+    ContentRevisionError,
+    NotDistributableError,
+    NotPublishedError,
+)
+from .version import VersionRepository
 
 
 class TestRepository(BaseRepository):
@@ -596,25 +600,29 @@ class TestRepository(BaseRepository):
 
     def _open_projects(self, experiment_id: UUID4) -> set[uuid.UUID]:
         """The experiment's projects a respondent can actually be sent to:
-        active and published. An unpublished one would only show "not
-        published yet"."""
-        return set(
-            self.session.execute(
-                select(ExperimentProjectTable.project_id)
-                .join(
-                    ProjectTable, ProjectTable.id == ExperimentProjectTable.project_id
-                )
-                .join(
-                    ProjectContentTable,
-                    ProjectContentTable.project_id == ProjectTable.id,
-                )
-                .where(
-                    ExperimentProjectTable.experiment_id == experiment_id,
-                    ProjectTable.status == ProjectStatus.ACTIVE,
-                    ProjectContentTable.published_version_id.is_not(None),
-                )
-            ).scalars()
-        )
+        those a distributed interview may start in
+        (`VersionRepository.check_distributable`). Any other would only show
+        "not published yet" or "not open right now", and keep showing it to
+        everyone assigned to it.
+
+        Asked project by project, so the rule is the one interviews are
+        refused by: which models are test only is in the deployment's
+        settings, not in the database.
+        """
+        versions = VersionRepository(self.session)
+        project_ids = self.session.execute(
+            select(ExperimentProjectTable.project_id).where(
+                ExperimentProjectTable.experiment_id == experiment_id
+            )
+        ).scalars()
+        open_projects = set()
+        for project_id in project_ids:
+            try:
+                versions.check_distributable(project_id)
+            except (NotPublishedError, NotDistributableError):
+                continue
+            open_projects.add(project_id)
+        return open_projects
 
     def _draw(
         self, experiment: ExperimentTable, rng: random.Random
