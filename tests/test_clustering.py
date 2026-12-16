@@ -4,6 +4,10 @@ Synthetic vectors throughout: no database, no inference server, and no
 dependence on what happens to be in anyone's corpus.
 """
 
+import os
+import subprocess
+import sys
+import textwrap
 from uuid import UUID
 
 import numpy as np
@@ -301,6 +305,55 @@ class TestUmapProjection:
 
         assert result.projection is Projection.UMAP
         assert result.points == []
+
+    def test_concurrent_fits_under_numba_workqueue(self):
+        """Two requests clustering at once must not take the process down.
+
+        The route fits in the threadpool, and numba's `workqueue` layer --
+        what the slim image gets, with no TBB or OpenMP to pick -- aborts on
+        parallel kernels launched from two threads. A developer machine with
+        TBB installed never sees it, so the layer is forced, and in a child
+        process because the failure is SIGABRT, not an exception.
+        """
+        script = textwrap.dedent(
+            """
+            import threading
+            import numpy as np
+            from uuid import UUID
+            from app.services.embeddings.clustering import cluster_vectors
+            from app.types import Projection
+
+            rng = np.random.default_rng(0)
+            matrix = rng.normal(size=(120, 32))
+            matrix /= np.linalg.norm(matrix, axis=1, keepdims=True)
+            ids = [UUID(int=i) for i in range(len(matrix))]
+            errors = []
+
+            def fit():
+                for _ in range(3):
+                    try:
+                        cluster_vectors(ids, matrix, projection=Projection.UMAP)
+                    except Exception as exc:
+                        errors.append(exc)
+
+            threads = [threading.Thread(target=fit) for _ in range(4)]
+            for thread in threads:
+                thread.start()
+            for thread in threads:
+                thread.join()
+            assert not errors, errors
+            """
+        )
+        completed = subprocess.run(
+            [sys.executable, "-c", script],
+            env={**os.environ, "NUMBA_THREADING_LAYER": "workqueue"},
+            capture_output=True,
+            text=True,
+            timeout=300,
+            check=False,
+        )
+
+        assert completed.returncode == 0, completed.stderr
 
 
 class TestCenteringOnSeveralAxes:

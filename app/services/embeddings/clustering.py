@@ -74,6 +74,7 @@ is seconds, which keeps it usable but not instant.
 
 import logging
 import math
+import threading
 from collections import Counter
 from collections.abc import Hashable, Sequence
 from dataclasses import dataclass, field
@@ -100,6 +101,17 @@ DEFAULT_MIN_DIST = 0.0
 #: (`compatibility_layout=False`) stays reproducible under a seed without
 #: falling back to a single thread, as the 0.5.x pipeline did.
 UMAP_RANDOM_STATE = 42
+
+#: One UMAP fit at a time per process. UMAP's neighbour search and layout are
+#: numba `parallel=True` kernels, and numba's `workqueue` threading layer --
+#: the one it falls back to when neither TBB nor OpenMP is installed, as in
+#: the slim image -- does not allow two threads to launch them at once: it
+#: aborts the process, or first hands back a corrupt kNN graph (an
+#: `IndexError` deep inside `nearest_neighbors`). The route runs fits in the
+#: threadpool, so two analysts, or one double-clicking, used to be enough.
+#: Serialising here holds whatever layer numba picks; a waiting request costs
+#: seconds, an abort costs every interview the worker is serving.
+_UMAP_LOCK = threading.Lock()
 
 #: HDBSCAN's label for a point it will not assign.
 OUTLIER = -1
@@ -271,19 +283,20 @@ def _project(
     # are other points to ask about.
     neighbors = max(2, min(n_neighbors, n_samples - 1))
 
-    embedding = UMAP(
-        n_components=2,
-        n_neighbors=neighbors,
-        min_dist=min_dist,
-        # The PCA above leaves L2-normalised vectors no longer normalised, so
-        # euclidean rather than cosine -- and on a variance-preserving linear
-        # map of normalised vectors the two orderings barely differ anyway.
-        metric="euclidean",
-        random_state=UMAP_RANDOM_STATE,
-        # The current pipeline (recursive initialisation, Adam layout), not the
-        # 0.5.x one UMAP still defaults to with a FutureWarning.
-        compatibility_layout=False,
-    ).fit_transform(reduced)
+    with _UMAP_LOCK:
+        embedding = UMAP(
+            n_components=2,
+            n_neighbors=neighbors,
+            min_dist=min_dist,
+            # The PCA above leaves L2-normalised vectors no longer normalised, so
+            # euclidean rather than cosine -- and on a variance-preserving linear
+            # map of normalised vectors the two orderings barely differ anyway.
+            metric="euclidean",
+            random_state=UMAP_RANDOM_STATE,
+            # The current pipeline (recursive initialisation, Adam layout), not the
+            # 0.5.x one UMAP still defaults to with a FutureWarning.
+            compatibility_layout=False,
+        ).fit_transform(reduced)
 
     return np.asarray(embedding, dtype=np.float64), None
 
