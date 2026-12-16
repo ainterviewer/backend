@@ -4,6 +4,18 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.7] - 2026-12-16
+
+### Bug Fixes
+
+- (distribution) Stop inactive projects from taking new interviews
+- (projects) Start a copy of an inactive project as active
+- (experiments) Stop sending respondents to a project that cannot take them
+
+### Preview
+
+- [participants] Send no emails while their links would not open
+
 ## [0.11.6] - 2026-12-15
 
 ### Internal
