@@ -741,6 +741,26 @@ class TestRoutes:
         unpinned = editor.delete(url(world, default["id"], "overrides", test)).json()
         assert unpinned["size"] == 1
 
+    def test_the_interviews_outside_a_sample(self, world):
+        viewer = client(world.user("Viewer", CollaboratorRole.VIEWER))
+        test = world.interview(type=InterviewType.MANUAL_TEST)
+        dropped = world.interview()
+        world.interview()
+        world.interview(project=world.other)
+        default = world.db.samples.get_default(world.project)
+        world.db.samples.set_override(world.project, default.id, dropped, False)
+
+        outside = viewer.get(
+            url(world, default.id, "interviews"), params={"outside": True}
+        ).json()
+
+        # Another project's interviews are nobody's to pin.
+        assert outside["total"] == 2
+        assert {(m["id"], m["pinned"]) for m in outside["items"]} == {
+            (str(test), False),
+            (str(dropped), True),
+        }
+
     def test_preview(self, world):
         viewer = client(world.user("Viewer", CollaboratorRole.VIEWER))
         world.interview("Female")

@@ -179,8 +179,14 @@ def list_sample_interviews(
     db: DBSession,
     _: ProjectViewer,
     page: Annotated[OffsetParams, Query()],
+    outside: bool = False,
 ) -> PaginatedResponse[SampleInterview]:
-    """The interviews the sample holds, oldest first."""
+    """The interviews the sample holds, oldest first; with `outside`, the
+    project's interviews it does not hold, to pin in from."""
     return sample_service.members(
-        db, db.samples.get(project_id, sample_id), page.offset, page.limit
+        db,
+        db.samples.get(project_id, sample_id),
+        page.offset,
+        page.limit,
+        outside=outside,
     )

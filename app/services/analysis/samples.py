@@ -458,16 +458,34 @@ def preview(
 
 
 def members(
-    db: InterviewDataBase, sample: AnalysisSampleTable, offset: int, limit: int
+    db: InterviewDataBase,
+    sample: AnalysisSampleTable,
+    offset: int,
+    limit: int,
+    *,
+    outside: bool = False,
 ) -> PaginatedResponse[SampleInterview]:
-    """A page of the interviews the sample holds, oldest first."""
+    """A page of the interviews the sample holds, oldest first -- or, with
+    `outside`, of the project's interviews it does not, which is where an
+    interview is pinned in from."""
     session = db.session
     held = sample_interviews(session, sample, db.projects.get_guide(sample.project_id))
+    listed = (
+        select(InterviewTable.id.label("id")).where(
+            InterviewTable.project_id == sample.project_id,
+            InterviewTable.id.not_in(held),
+        )
+        if outside
+        else held
+    )
+    # Pinned in among the members, pinned out among the rest.
     pinned = {
-        pin.interview_id for pin in db.samples.overrides(sample.id) if pin.included
+        pin.interview_id
+        for pin in db.samples.overrides(sample.id)
+        if pin.included is not outside
     }
     numbers = db.embeddings.interview_numbers(sample.project_id)
-    ids = held.subquery()
+    ids = listed.subquery()
 
     rows = session.execute(
         select(InterviewTable, ParticipantTable.pid)
@@ -499,5 +517,5 @@ def members(
             )
             for interview, pid in rows
         ],
-        total=count(session, held),
+        total=count(session, listed),
     )

@@ -152,7 +152,8 @@ class SampleInterview(Schema):
     language: str | None
     created_at: datetime.datetime
     participant_pid: str | None
-    #: True if pinned in by hand rather than matched by the rules.
+    #: Put where it is by hand rather than by the rules: pinned in, for a
+    #: member; pinned out, for an interview outside the sample.
     pinned: bool
 
 
