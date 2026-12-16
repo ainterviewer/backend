@@ -39,7 +39,7 @@ from app.db.tables import (
 )
 from app.db.versioning import Bump, classify
 from app.errors import AppError
-from app.types import ContentPart, ContentVersionKind, InterviewType
+from app.types import ContentPart, ContentVersionKind, InterviewType, ProjectStatus
 from tests.helpers import create_schema
 
 
@@ -662,6 +662,16 @@ def test_a_copy_can_start_from_a_version(db):
     ]
     # The source's draft is left alone.
     assert database.projects.get_guide(project_id).introduction == {"EN": "Draft"}
+
+
+def test_a_copy_of_an_inactive_project_starts_active(db):
+    database, project_id, user_id = db
+    database.projects.change_project_status(project_id, ProjectStatus.INACTIVE)
+
+    copy = database.projects.clone_project(project_id, user_id)
+
+    assert copy.status == ProjectStatus.ACTIVE
+    assert database.projects.get_project(project_id).status == ProjectStatus.INACTIVE
 
 
 def test_clone_title_conflict_can_be_retried_without_an_extra_copy(db):

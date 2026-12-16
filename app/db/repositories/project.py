@@ -635,9 +635,10 @@ class ProjectRepository(BaseRepository):
             select(ProjectTable).where(ProjectTable.id == project_id)
         ).scalar_one()
 
-        # 2. Create the new project
+        # 2. Create the new project. Active whatever the original's status:
+        # a copy of a closed study is usually its next round, and an inactive
+        # copy would refuse respondents once published.
         base_title = orig_project.title
-        original_status = orig_project.status
 
         copy_attempt = 0
         new_project: ProjectTable | None = None
@@ -653,7 +654,7 @@ class ProjectRepository(BaseRepository):
             new_project = ProjectTable(
                 folder_id=orig_project.folder_id,
                 title=clone_title,
-                status=original_status,
+                status=ProjectStatus.ACTIVE,
                 owner_id=owner_id,
                 cloned_from_project_id=project_id,
                 cloned_from_version_id=version_id,
