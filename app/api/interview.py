@@ -139,17 +139,18 @@ async def validate_interview_params(
 def set_interview_cookie(response: Response, interview_token: str) -> None:
     """Attach the credential the websocket handshake authenticates with.
 
-    NOTE:
-    if we need to support iframe set samesite='none' and reconsider frontend
-    localstorage
-
-    max_age is required: without it this is a session cookie that the browser
+    The cookie is also what a respondent resumes by: the interview page reads
+    it server-side and reconnects to the interview it names. max_age is
+    required for that: without it this is a session cookie that the browser
     drops on close, while the JWT inside stays valid for
-    jwt_interview_token_expiration. The frontend decides whether to resume from
-    a localStorage entry sized to that same expiration, so a shorter cookie
-    lifetime left respondents resuming with no credential -- an unauthenticated
-    websocket handshake and no way to recover. Derive it from the setting
-    rather than restating the duration; that drift was the bug.
+    jwt_interview_token_expiration, and a respondent coming back is sent into
+    a new interview. Derive it from the setting rather than restating the
+    duration; a shorter cookie lifetime than the token's was once a bug.
+
+    SameSite=Lax means a page framed by another site cannot use it: the
+    browser neither stores it from nor sends it to a cross-site frame. Don't
+    widen it to make embedding work -- that would hand every respondent's
+    credential to any site that frames the interview.
 
     Shared by interview creation and resume-link redemption so the two cannot
     drift apart in exactly that way again.
