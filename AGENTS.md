@@ -173,6 +173,10 @@ as a valid value.
 - Automatic message queueing for embedding generation after send/receive
 - Image upload support (path over WS, full file over HTTP)
 - System messages broadcast when users disconnect
+- Only pages from `public_url` may open a socket (`origin.py`): CORS does not
+  cover websockets, and a cookie's `SameSite` is no access policy. The check
+  is a dependency on the router in `main.py`, so a socket included there gets
+  it; a handshake without `Origin` (a server-side client) is let through
 
 ### Critical Integration: ainterviewer Library
 
