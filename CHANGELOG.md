@@ -4,6 +4,26 @@ Generated from [Conventional Commits](https://www.conventionalcommits.org) by
 [git-cliff](https://git-cliff.org). Releases older than the earliest entry below
 predate this changelog — see `git log` for their history.
 
+## [0.11.9] - 2026-12-18
+
+### Bug Fixes
+
+- (websockets) Refuse handshakes from other sites' pages
+
+### Preview
+
+- [report] (analysis) Add analysis samples
+- [report] (analysis) Count every analysis view over a sample
+- [report] (analysis) Count Explore's status within the sample, and describe samples
+- [report] (analysis) List the interviews a sample leaves out
+- [report] (analysis) Let a sample select the interviews from before versions
+
+### Internal
+
+- (analysis) Spell the interview-column conditions once
+- Describe what the interview cookie is for now
+- (deps) Bump ainterviewer to v0.9.10
+
 ## [0.11.8] - 2026-12-16
 
 ### Preview
